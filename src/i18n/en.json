@@ -1,0 +1,70 @@
+{
+  "app": {
+    "name": "BillSafe India",
+    "tagline": "Never get cheated by a kacha bill, fake service center, or unfair warranty rejection.",
+    "offlineReady": "100% Offline Ready",
+    "nav": {
+      "shield": "Shield",
+      "vault": "Vault",
+      "capture": "Add Bill",
+      "settings": "Settings"
+    }
+  },
+  "onboarding": {
+    "headline": "Your Shield Against Kacha Bills, Fake Repairs & Rejected Claims",
+    "subhead": "Protect high-value electronics, appliances, and vehicles in 5 minutes—100% free and stored privately on your device & Google Drive.",
+    "connectDrive": "Connect Google Drive Auto-Sync (Recommended)",
+    "connectDriveHint": "Prevents Android browser cache-clearing from wiping your warranties.",
+    "checklistTitle": "5-Minute Home Vault Setup",
+    "checklistHint": "Log 3+ existing household items to activate your shield immediately.",
+    "ctaPrimary": "Protect 3+ Items Now",
+    "ctaSkip": "Go to Shield Dashboard"
+  },
+  "dashboard": {
+    "totalProtected": "Total Household Value Protected",
+    "itemsProtected": "Items in Shield",
+    "urgentActions": "Urgent Deadlines & Alerts",
+    "kachaAlerts": "Kacha Bill Counter Alerts",
+    "forwardEmailTitle": "Free Forward-to-Email Intake",
+    "forwardEmailCopy": "Copy Address",
+    "forwardEmailCopied": "Copied!",
+    "syncCalendar": "Sync Deadlines to Calendar (.ics)",
+    "addScanBill": "Add / Scan Bill",
+    "emptyState": "No items in your shield yet. Start with your phone, laptop, AC, fridge, or vehicle."
+  },
+  "pakkaBill": {
+    "verifiedTitle": "Pakka Bill Verified",
+    "verifiedDesc": "Valid 15-character GSTIN checksum, invoice number, seller name, and tax details present.",
+    "incompleteTitle": "Incomplete Bill Details",
+    "incompleteDesc": "Some GST Rule 46 fields are missing. Verify invoice number, seller name, and tax breakup.",
+    "kachaTitle": "Possible Kacha Bill Warning",
+    "kachaDesc": "Missing GSTIN or Tax Invoice number. Brands often reject rough estimates during warranty claims—ask the shop for a proper GST Tax Invoice before leaving.",
+    "exemptTitle": "Exempt / Secondhand Purchase",
+    "exemptDesc": "Marked exempt from standard GST Tax Invoice requirement.",
+    "exemptToggle": "Exempt / Composition Seller / Secondhand Purchase"
+  },
+  "handover": {
+    "title": "Service Drop-Off Mode (Handover Shield)",
+    "button": "Going for Repair / Service?",
+    "step1": "1. Pre-Handover Condition Photos (2–4 Timestamped)",
+    "step2": "2. Job Card & Ticket Capture",
+    "step3": "3. Rejection / Dispute Log",
+    "saveProof": "Save Handover Proof"
+  },
+  "claims": {
+    "claimKit": "1-Tap Claim Kit PDF",
+    "escalationKit": "1-Tap Escalation Kit",
+    "resalePassport": "Create Resale Passport",
+    "disclaimer": "Disclaimer: BillSafe India organizes user-provided evidence into standard public formats for brand Nodal Officers, NCH (1915), and e-Jagriti. This does not constitute formal legal advice."
+  },
+  "settings": {
+    "backupTitle": "Zero-Loss Backup & Sync",
+    "driveConnect": "Connect Google Drive (drive.file)",
+    "driveSyncNow": "Sync to Drive Now",
+    "zipExport": "Export Local ZIP Backup",
+    "zipImport": "Restore from ZIP Backup",
+    "dpdpDelete": "Delete All My Data",
+    "dpdpConfirm": "This permanently deletes all local records, photos, and Drive sync metadata from this device. Continue?",
+    "grievanceLabel": "DPDP Grievance & Contact"
+  }
+}

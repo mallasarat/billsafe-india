@@ -155,6 +155,9 @@ export interface BrandSupport {
 
 export interface ReminderBackupState {
   id: 'singleton';
+  userName?: string;
+  userPhone?: string;
+  loggedInAt?: string;
   lastIcsExportAt?: string;
   driveConnected: boolean;
   driveFileId?: string;

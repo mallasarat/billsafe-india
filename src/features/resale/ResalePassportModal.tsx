@@ -275,7 +275,7 @@ export const ResalePassportModal: React.FC<ResalePassportModalProps> = ({
             textAlign: 'center',
           }}
         >
-          Verified via BillSafe India
+          Verified via BillSafe
         </div>
       </GlassCard>
 
@@ -319,7 +319,7 @@ export const ResalePassportModal: React.FC<ResalePassportModalProps> = ({
         disabled={exporting}
         onClick={() => handleExport('png')}
       >
-        <Download size={17} /> Share to OLX or WhatsApp
+        <Download size={17} /> Share to WhatsApp
       </button>
 
       <button

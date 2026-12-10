@@ -786,30 +786,88 @@ export function subscribeToCloudVaultChanges(uid: string, onApplied?: () => void
 }
 
 /**
- * Deletes all Postgres records and Storage objects belonging to `uid` for DPDP compliance.
+ * Deletes ONLY the signed-in user's (`uid`) Postgres records and Storage objects for DPDP compliance.
+ * Enforces both client-side session/UID scoping and server-side Postgres/Storage RLS (`auth.uid()`).
  */
 export async function deleteAllCloudVaultData(uid: string): Promise<void> {
-  const supabase = getSupabaseClient();
-
-  const { data: attRows } = await supabase
-    .from('attachments')
-    .select('storage_path')
-    .eq('user_id', uid);
-
-  const storagePaths = ((attRows || []) as Array<{ storage_path?: string }>)
-    .map((r) => r.storage_path)
-    .filter((p): p is string => Boolean(p));
-
-  if (storagePaths.length > 0) {
-    await supabase.storage.from(RECEIPT_STORAGE_BUCKET).remove(storagePaths);
+  const targetUid = uid.trim();
+  if (!targetUid) {
+    throw new Error('Missing user ID for cloud data deletion.');
   }
 
-  await Promise.all([
-    supabase.from('attachments').delete().eq('user_id', uid),
-    supabase.from('service_logs').delete().eq('user_id', uid),
-    supabase.from('handovers').delete().eq('user_id', uid),
-    supabase.from('deadlines').delete().eq('user_id', uid),
-    supabase.from('purchases').delete().eq('user_id', uid),
-    supabase.from('profiles').delete().eq('id', uid),
+  const supabase = getSupabaseClient();
+  const { data: sessionData } = await supabase.auth.getSession();
+  const sessionUid = sessionData?.session?.user?.id;
+  if (sessionUid && sessionUid !== targetUid) {
+    throw new Error('Refused to delete cloud data: signed-in user mismatch.');
+  }
+  const verifiedUid = sessionUid || targetUid;
+  const userFolderPrefix = `${verifiedUid}/`;
+
+  const { data: attRows, error: attQueryError } = await supabase
+    .from('attachments')
+    .select('storage_path')
+    .eq('user_id', verifiedUid);
+  if (attQueryError) {
+    throw new Error(attQueryError.message);
+  }
+
+  const storagePathSet = new Set<string>(
+    ((attRows || []) as Array<{ storage_path?: string }>)
+      .map((r) => r.storage_path)
+      .filter((p): p is string => Boolean(p && p.startsWith(userFolderPrefix))),
+  );
+
+  // Also check the user's own Storage folder (`${verifiedUid}/...`) for any leftover receipt files
+  try {
+    const bucket = supabase.storage.from(RECEIPT_STORAGE_BUCKET);
+    if (typeof bucket.list === 'function') {
+      const { data: topEntries } = await bucket.list(verifiedUid, { limit: 1000 });
+      for (const entry of topEntries || []) {
+        if (!entry?.name) continue;
+        if (entry.id) {
+          storagePathSet.add(`${verifiedUid}/${entry.name}`);
+        } else {
+          const { data: nested } = await bucket.list(`${verifiedUid}/${entry.name}`, {
+            limit: 1000,
+          });
+          for (const child of nested || []) {
+            if (child?.name) {
+              storagePathSet.add(`${verifiedUid}/${entry.name}/${child.name}`);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal if bucket listing is unavailable
+  }
+
+  const ownedStoragePaths = Array.from(storagePathSet).filter((p) =>
+    p.startsWith(userFolderPrefix),
+  );
+  if (ownedStoragePaths.length > 0) {
+    const { error: removeStorageErr } = await supabase.storage
+      .from(RECEIPT_STORAGE_BUCKET)
+      .remove(ownedStoragePaths);
+    if (removeStorageErr) {
+      throw new Error(removeStorageErr.message);
+    }
+  }
+
+  const deleteResults = await Promise.all([
+    supabase.from('attachments').delete().eq('user_id', verifiedUid),
+    supabase.from('service_logs').delete().eq('user_id', verifiedUid),
+    supabase.from('handovers').delete().eq('user_id', verifiedUid),
+    supabase.from('deadlines').delete().eq('user_id', verifiedUid),
+    supabase.from('purchases').delete().eq('user_id', verifiedUid),
   ]);
+
+  const firstErr = deleteResults.find((r) => Boolean(r?.error))?.error;
+  if (firstErr) {
+    throw new Error(firstErr.message);
+  }
+
+  // Delete the user's own profile row (safe if RLS delete policy is active)
+  await supabase.from('profiles').delete().eq('id', verifiedUid);
 }

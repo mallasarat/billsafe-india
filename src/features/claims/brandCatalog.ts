@@ -10,7 +10,7 @@ export const BRAND_CATALOG_VERSION = '2026.12.1';
 export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   {
     brandId: 'lg',
-    displayName: 'LG India',
+    displayName: 'LG',
     category: 'major_appliance',
     aliases: ['lg', 'lg electronics', 'lg india'],
     tollFreeNumber: '18003159999',
@@ -23,7 +23,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'samsung',
-    displayName: 'Samsung India',
+    displayName: 'Samsung',
     category: 'mobile_laptop',
     aliases: ['samsung', 'samsung india', 'galaxy'],
     tollFreeNumber: '1800407267864',
@@ -36,7 +36,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'apple',
-    displayName: 'Apple India',
+    displayName: 'Apple',
     category: 'mobile_laptop',
     aliases: ['apple', 'iphone', 'macbook', 'ipad', 'apple india'],
     tollFreeNumber: '0008000401966',
@@ -60,7 +60,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'daikin',
-    displayName: 'Daikin India',
+    displayName: 'Daikin',
     category: 'major_appliance',
     aliases: ['daikin', 'daikin india'],
     tollFreeNumber: '18601803900',
@@ -71,7 +71,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'whirlpool',
-    displayName: 'Whirlpool India',
+    displayName: 'Whirlpool',
     category: 'major_appliance',
     aliases: ['whirlpool'],
     tollFreeNumber: '18002081800',
@@ -104,7 +104,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'oneplus',
-    displayName: 'OnePlus India',
+    displayName: 'OnePlus',
     category: 'mobile_laptop',
     aliases: ['oneplus', 'one plus'],
     tollFreeNumber: '18001028411',
@@ -115,7 +115,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'xiaomi',
-    displayName: 'Xiaomi / Redmi India',
+    displayName: 'Xiaomi / Redmi',
     category: 'mobile_laptop',
     aliases: ['xiaomi', 'redmi', 'mi', 'poco'],
     tollFreeNumber: '18001036286',
@@ -170,7 +170,7 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
   {
     brandId: 'honda',
-    displayName: 'Honda 2Wheelers / Cars India',
+    displayName: 'Honda 2Wheelers / Cars',
     category: 'vehicle',
     aliases: ['honda', 'activa'],
     tollFreeNumber: '18001033434',
@@ -246,6 +246,6 @@ export function findBrandInCatalog(brandInput: string): BrandSupport | undefined
 }
 
 export function buildOfficialSupportFallbackUrl(brandName: string): string {
-  const q = encodeURIComponent(`${brandName} official india customer care nodal officer`);
+  const q = encodeURIComponent(`${brandName} official customer care nodal officer`);
   return `https://www.google.com/search?q=${q}`;
 }

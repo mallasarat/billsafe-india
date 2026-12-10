@@ -1,7 +1,7 @@
 {
   "name": "billsafe-india",
   "version": "1.0.0",
-  "description": "BillSafe India — Privacy-first Consumer Protection Shield, Pakka Bill GST Check, Handover Defense & Claim-Winning Platform (v5.1)",
+  "description": "BillSafe — Privacy-first Consumer Protection Shield, Pakka Bill GST Check, Handover Defense & Claim-Winning Platform (v5.1)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -14,7 +14,6 @@
     "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug"
   },
   "keywords": [
-    "india",
     "consumer-protection",
     "warranty",
     "gst",

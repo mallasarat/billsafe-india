@@ -8,6 +8,7 @@ import android.content.MutableContextWrapper;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.CalendarContract;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -40,6 +41,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -193,6 +196,97 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public boolean scheduleCalendarEvent(String title, String description, String dateIso) {
+            if (dateIso == null || dateIso.trim().isEmpty()) return false;
+            try {
+                LocalDate localDate = LocalDate.parse(dateIso.trim());
+                long startMillis = localDate
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli();
+                long endMillis = localDate
+                    .plusDays(1)
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli();
+                Intent calendarIntent = new Intent(Intent.ACTION_INSERT)
+                    .setData(CalendarContract.Events.CONTENT_URI)
+                    .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
+                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
+                    .putExtra(
+                        CalendarContract.Events.TITLE,
+                        (title != null && !title.trim().isEmpty()) ? title.trim() : "BillSafe Deadline"
+                    )
+                    .putExtra(
+                        CalendarContract.Events.DESCRIPTION,
+                        description != null ? description : ""
+                    );
+                if (calendarIntent.resolveActivity(getPackageManager()) == null) {
+                    return false;
+                }
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(calendarIntent);
+                    } catch (ActivityNotFoundException ignored) {
+                        // Ignore if no calendar app is installed
+                    }
+                });
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean sendFeedbackGmail(String toEmail, String subject, String body) {
+            String safeTo = toEmail != null ? toEmail.trim() : "";
+            String safeSubject = subject != null ? subject : "";
+            String safeBody = body != null ? body : "";
+
+            Intent gmailIntent = new Intent(Intent.ACTION_SENDTO);
+            gmailIntent.setData(Uri.parse("mailto:"));
+            gmailIntent.setPackage("com.google.android.gm");
+            if (!safeTo.isEmpty()) {
+                gmailIntent.putExtra(Intent.EXTRA_EMAIL, new String[]{ safeTo });
+            }
+            gmailIntent.putExtra(Intent.EXTRA_SUBJECT, safeSubject);
+            gmailIntent.putExtra(Intent.EXTRA_TEXT, safeBody);
+
+            if (gmailIntent.resolveActivity(getPackageManager()) != null) {
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(gmailIntent);
+                    } catch (ActivityNotFoundException ignored) {
+                        // Ignore if Gmail is unavailable
+                    }
+                });
+                return true;
+            }
+
+            Intent emailFallback = new Intent(Intent.ACTION_SENDTO);
+            emailFallback.setData(Uri.parse("mailto:"));
+            if (!safeTo.isEmpty()) {
+                emailFallback.putExtra(Intent.EXTRA_EMAIL, new String[]{ safeTo });
+            }
+            emailFallback.putExtra(Intent.EXTRA_SUBJECT, safeSubject);
+            emailFallback.putExtra(Intent.EXTRA_TEXT, safeBody);
+
+            if (emailFallback.resolveActivity(getPackageManager()) != null) {
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(Intent.createChooser(emailFallback, "Send Feedback via Gmail"));
+                    } catch (ActivityNotFoundException ignored) {
+                        // Ignore if no email app is installed
+                    }
+                });
+                return true;
+            }
+
+            return false;
         }
 
         @JavascriptInterface

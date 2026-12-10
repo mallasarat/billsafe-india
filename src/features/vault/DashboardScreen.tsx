@@ -1,38 +1,38 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   Calendar,
   ChevronRight,
+  FileText,
   Search,
   Settings,
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
-import type { Deadline, PurchaseRecord, RepairHandover } from '../../db/types';
+import type { Deadline, PurchaseRecord } from '../../db/types';
 import { formatDisplayDate, todayIstDateString } from '../../lib/date';
 import { formatInrFromPaise } from '../../lib/inr';
 import { getDeadlineUrgency } from '../deadlines/engine';
 import { buildDeadlinesIcs } from '../reminders/icsExporter';
-import { triggerBlobDownload } from '../../lib/download';
+import { scheduleToDeviceCalendar } from '../../lib/download';
 import { BillSafeLogo, GlassCard, StatusTag } from '../../components';
 import { t } from '../../i18n';
 
 interface DashboardScreenProps {
   purchases: PurchaseRecord[];
   deadlines: Deadline[];
-  handovers: RepairHandover[];
+  userName?: string;
   isOnline: boolean;
   noticeBannerText?: string;
   onAddBill: () => void;
   onSelectItem: (purchaseId: string) => void;
-  onOpenVaultFilter: (filter: 'all' | 'kacha' | 'expiring' | 'repair') => void;
+  onOpenVaultFilter: (filter: 'all' | 'expiring') => void;
   onOpenSettings: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   purchases,
   deadlines,
-  handovers,
+  userName,
   isOnline,
   noticeBannerText,
   onAddBill,
@@ -65,9 +65,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [totalProtectedPaise]);
 
-  const pakkaVerifiedCount = purchases.filter((p) => p.pakkaBillStatus === 'verified').length;
   const kachaAlerts = purchases.filter((p) => p.pakkaBillStatus === 'kacha_warning');
-  const activeHandovers = handovers.filter((h) => h.status !== 'resolved');
 
   const purchaseMap = new Map(purchases.map((p) => [p.id, p]));
 
@@ -78,9 +76,26 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     .sort((a, b) => a.urgency.daysRemaining - b.urgency.daysRemaining)
     .slice(0, 3);
 
-  const handleExportIcs = () => {
+  const handleScheduleToCalendar = () => {
+    const nextActive = deadlines
+      .filter((d) => d.status === 'active')
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+    if (!nextActive) return;
+
+    const p = purchaseMap.get(nextActive.purchaseId);
+    const title = p
+      ? `BillSafe: ${p.brandName} ${p.productName} — ${nextActive.componentLabel}`
+      : `BillSafe: ${nextActive.componentLabel}`;
+    const description = p
+      ? `Store: ${p.storeName}\nInvoice: ${p.invoiceNumber || 'N/A'}\nOpen BillSafe for Claim Kit & Verified Support.`
+      : 'Open BillSafe for Claim Kit & Verified Support.';
     const ics = buildDeadlinesIcs(deadlines, purchaseMap);
-    triggerBlobDownload(ics, 'billsafe-india-deadlines.ics', 'text/calendar');
+    scheduleToDeviceCalendar({
+      title,
+      description,
+      dueDateIso: nextActive.dueDate,
+      icsFallbackContent: ics,
+    });
   };
 
   return (
@@ -91,7 +106,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <BillSafeLogo size={42} />
           <div>
             <div className="lab" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>Shield Hub</span>
+              <span>{userName ? `Hi, ${userName}` : 'Shield Hub'}</span>
               {!isOnline && (
                 <StatusTag tone="amber">
                   <WifiOff size={10} /> Offline
@@ -181,35 +196,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           >
             {purchases.length} {purchases.length === 1 ? 'item' : 'items'} in vault
           </span>
-          <span
-            style={{
-              background: 'rgba(255, 255, 255, 0.8)',
-              fontWeight: 700,
-              fontSize: 13,
-              borderRadius: 16,
-              padding: '7px 12px',
-            }}
-          >
-            {pakkaVerifiedCount} on Pakka Bills
-          </span>
-          {activeHandovers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onOpenVaultFilter('repair')}
-              style={{
-                border: 'none',
-                cursor: 'pointer',
-                background: 'var(--tag-amber)',
-                color: 'var(--ink-primary)',
-                fontWeight: 700,
-                fontSize: 13,
-                borderRadius: 16,
-                padding: '7px 12px',
-              }}
-            >
-              {activeHandovers.length} in repair
-            </button>
-          )}
         </div>
 
         <div className="row-wrap" style={{ marginTop: 14 }}>
@@ -219,10 +205,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <button
             type="button"
             className="pill-btn"
-            onClick={handleExportIcs}
+            onClick={handleScheduleToCalendar}
             disabled={deadlines.filter((d) => d.status === 'active').length === 0}
           >
-            <Calendar size={14} /> .ics Sync
+            <Calendar size={14} /> Schedule to Calendar
           </button>
         </div>
       </GlassCard>
@@ -257,7 +243,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
         ) : urgentDeadlines.length === 0 && kachaAlerts.length === 0 ? (
           <div className="muted" style={{ padding: '12px 0' }}>
-            All active warranties, GST invoices &amp; service cycles are healthy.
+            All active warranties, invoices &amp; service cycles are healthy.
           </div>
         ) : (
           <>
@@ -302,13 +288,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       {urgency.daysRemaining < 0 ? 'EXP' : 'DAYS'}
                     </span>
                   </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>{deadline.componentLabel}</div>
-                    <div className="muted">
+                  <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                    <div className="text-truncate" style={{ fontWeight: 700, fontSize: 15 }}>
+                      {deadline.componentLabel}
+                    </div>
+                    <div className="muted text-truncate">
                       {p.brandName} {p.productName} · {formatDisplayDate(deadline.dueDate)}
                     </div>
                   </div>
-                  <ChevronRight size={18} color="var(--ink-secondary)" />
+                  <ChevronRight size={18} color="var(--ink-secondary)" style={{ flex: 'none' }} />
                 </button>
               );
             })}
@@ -335,22 +323,24 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     width: 48,
                     height: 48,
                     borderRadius: 'var(--radius-tile)',
-                    background: 'var(--tag-pink)',
+                    background: 'var(--tag-lavender)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flex: 'none',
                   }}
                 >
-                  <AlertTriangle size={22} strokeWidth={2.3} color="var(--ink-primary)" />
+                  <FileText size={20} strokeWidth={2.1} color="var(--ink-primary)" />
                 </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 15 }}>Possible kacha bill</div>
-                  <div className="muted">
+                <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                  <div className="text-truncate" style={{ fontWeight: 700, fontSize: 15 }}>
+                    Note: Possible kacha bill
+                  </div>
+                  <div className="muted text-truncate">
                     {item.productName} · GSTIN / invoice missing
                   </div>
                 </div>
-                <ChevronRight size={18} color="var(--ink-secondary)" />
+                <ChevronRight size={18} color="var(--ink-secondary)" style={{ flex: 'none' }} />
               </button>
             ))}
           </>

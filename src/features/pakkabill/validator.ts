@@ -91,8 +91,8 @@ export function detectTaxMention(rawText?: string): boolean {
 }
 
 /**
- * Evaluates a purchase against GST Rule 46 essentials for Indian consumer protection.
- * Never blocks saving; warns clearly on purchases >= ₹5,000 with missing GSTIN/invoice number.
+ * Evaluates purchase invoice details for warranty-claim readiness.
+ * Never blocks saving; shows a calm note on purchases missing GSTIN or invoice number.
  */
 export function evaluatePakkaBill(input: PakkaBillInput): PakkaBillAssessment {
   const highValue = input.amountMinor >= HIGH_VALUE_THRESHOLD_PAISE;
@@ -104,8 +104,7 @@ export function evaluatePakkaBill(input: PakkaBillInput): PakkaBillAssessment {
       gstinValid: false,
       missingFields: [],
       guidanceTitle: 'Exempt / Secondhand Purchase',
-      guidanceMessage:
-        'Marked as composition-scheme, non-GST exempt seller, or secondhand purchase.',
+      guidanceMessage: 'Marked as exempt seller or secondhand purchase.',
       highValueThresholdTriggered: highValue,
     };
   }
@@ -122,7 +121,7 @@ export function evaluatePakkaBill(input: PakkaBillInput): PakkaBillAssessment {
   if (!hasInvoice) missingFields.push('Invoice / Bill Number');
   if (!hasSeller) missingFields.push('Seller Name');
   if (!hasDate) missingFields.push('Purchase Date');
-  if (!hasTax) missingFields.push('CGST/SGST/IGST Tax Breakup');
+  if (!hasTax) missingFields.push('Tax Breakup / Invoice Heading');
 
   if (gstinValid && hasInvoice && hasSeller && hasDate && hasTax) {
     return {
@@ -132,21 +131,21 @@ export function evaluatePakkaBill(input: PakkaBillInput): PakkaBillAssessment {
       missingFields: [],
       guidanceTitle: 'Pakka Bill Verified',
       guidanceMessage:
-        'GST Rule 46 essentials verified (valid GSTIN checksum, invoice number, seller & tax indicator).',
+        'Invoice essentials verified (valid GSTIN checksum, invoice number, seller & tax indicator).',
       highValueThresholdTriggered: highValue,
     };
   }
 
-  // Flag Kacha Bill warning when GSTIN or Invoice Number is missing (especially >= ₹5,000)
+  // Flag a calm Kacha Bill note when GSTIN or Invoice Number is missing
   if (!gstinValid || !hasInvoice) {
     return {
       status: 'kacha_warning',
       canSave: true,
       gstinValid,
       missingFields,
-      guidanceTitle: 'Possible Kacha Bill Warning',
+      guidanceTitle: 'Note: Possible Kacha Bill',
       guidanceMessage:
-        'Missing GSTIN or Tax Invoice number. Brands often reject rough estimates during warranty claims—ask the shop for a proper GST Tax Invoice before leaving.',
+        'Missing GSTIN or invoice number. Brands often ask for a proper invoice during warranty claims—request one before leaving if available.',
       highValueThresholdTriggered: highValue,
     };
   }

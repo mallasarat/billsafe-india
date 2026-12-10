@@ -12,10 +12,10 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: false,
       manifest: {
-        name: 'BillSafe India — Consumer Protection & Warranty Shield',
-        short_name: 'BillSafe India',
+        name: 'BillSafe — Consumer Protection & Warranty Shield',
+        short_name: 'BillSafe',
         description:
-          'Privacy-first consumer protection shield: Pakka Bill GST verification, split warranties, Handover Shield, NCH/e-Jagriti escalation kits, and Redacted Resale Passports.',
+          'Privacy-first warranty vault: Pakka Bill verification, split warranties, Handover Shield, service escalation kits, and Redacted Resale Passports.',
         theme_color: '#ECE8F6',
         background_color: '#ECE8F6',
         display: 'standalone',

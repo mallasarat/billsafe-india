@@ -148,7 +148,7 @@ export async function generateClaimKitPdf(
 
   const page = pdfDoc.addPage([595, 842]);
   page.drawRectangle({ x: 0, y: 760, width: 595, height: 82, color: rgb(0.06, 0.16, 0.29) });
-  page.drawText('BILLSAFE INDIA — INSTANT WARRANTY CLAIM KIT', {
+  page.drawText('BILLSAFE — INSTANT WARRANTY CLAIM KIT', {
     x: 42,
     y: 802,
     size: 15,
@@ -230,7 +230,7 @@ export async function generateClaimKitPdf(
 }
 
 /**
- * Generates NCH (1915) & e-Jagriti Ready Escalation Bundle PDF 100% client-side & offline.
+ * Generates Brand Escalation & Evidence Bundle PDF 100% client-side & offline.
  */
 export async function generateEscalationKitPdf(input: {
   purchase: PurchaseRecord;
@@ -249,7 +249,7 @@ export async function generateEscalationKitPdf(input: {
 
   const page1 = pdfDoc.addPage([595, 842]);
   page1.drawRectangle({ x: 0, y: 760, width: 595, height: 82, color: rgb(0.55, 0.11, 0.11) });
-  page1.drawText('BILLSAFE INDIA — NCH (1915) & e-JAGRITI ESCALATION BUNDLE', {
+  page1.drawText('BILLSAFE — SERVICE & WARRANTY ESCALATION BUNDLE', {
     x: 42,
     y: 802,
     size: 14,
@@ -262,7 +262,7 @@ export async function generateEscalationKitPdf(input: {
   );
 
   let y = 725;
-  page1.drawText('1. MEMO OF DETAILS & RELIEF COMPUTATION', {
+  page1.drawText('1. SUMMARY OF PURCHASE & SERVICE DETAILS', {
     x: 42,
     y,
     size: 11.5,
@@ -272,20 +272,20 @@ export async function generateEscalationKitPdf(input: {
   y -= 18;
 
   const memoText = [
-    `Complainant / Buyer: ${input.buyerName || 'Consumer'} (${input.buyerPhoneOrEmail || 'Contact on file'})`,
-    `Opposite Party (Brand / Seller): ${input.purchase.brandName} / ${input.purchase.storeName}`,
+    `Customer / Buyer: ${input.buyerName || 'Customer'} (${input.buyerPhoneOrEmail || 'Contact on file'})`,
+    `Brand / Seller: ${input.purchase.brandName} / ${input.purchase.storeName}`,
     `Product & Serial/IMEI: ${input.purchase.productName} (${input.purchase.serialOrImei || 'N/A'})`,
-    `Consideration Paid: ${formatInrFromPaise(input.purchase.amountMinor)} on ${formatDisplayDate(input.purchase.purchaseDate)} (Invoice: ${input.purchase.invoiceNumber || 'N/A'})`,
-    `Service Ticket / NCH Docket: ${input.handover?.ticketNumber || 'N/A'} | NCH: ${input.handover?.nchDocketNumber || 'Pending'}`,
-    `Requested Relief: ${input.requestedRelief}`,
-    `Appropriate Forum: ${readiness.feeSlab.forumName} — ${readiness.feeSlab.feeLabel}`,
-    `Section 69 Limitation Window (2 Years): Valid until ${formatDisplayDate(readiness.limitationDeadline)} (${readiness.limitationDaysRemaining} days remaining)`,
+    `Amount Paid: ${formatInrFromPaise(input.purchase.amountMinor)} on ${formatDisplayDate(input.purchase.purchaseDate)} (Invoice: ${input.purchase.invoiceNumber || 'N/A'})`,
+    `Service Ticket / Reference: ${input.handover?.ticketNumber || 'N/A'} | Ref: ${input.handover?.nchDocketNumber || 'Pending'}`,
+    `Requested Resolution: ${input.requestedRelief}`,
+    `Support Tier: ${readiness.feeSlab.forumName} — ${readiness.feeSlab.feeLabel}`,
+    `Record Window (2 Years): Valid until ${formatDisplayDate(readiness.limitationDeadline)} (${readiness.limitationDaysRemaining} days remaining)`,
   ].join('\n');
 
   y = drawWrappedText(page1, memoText, { x: 42, y, maxWidth: 510, font: regular, size: 10 });
 
   y -= 10;
-  page1.drawText('2. CHRONOLOGICAL SYNOPSIS & 15-DAY NODAL OFFICER NOTICE', {
+  page1.drawText('2. CHRONOLOGICAL SYNOPSIS & 15-DAY BRAND ESCALATION NOTICE', {
     x: 42,
     y,
     size: 11.5,
@@ -307,7 +307,7 @@ export async function generateEscalationKitPdf(input: {
   y = drawWrappedText(page1, noticeText, { x: 42, y, maxWidth: 510, font: regular, size: 9.5 });
 
   y -= 12;
-  page1.drawText('3. CONSUMER RIGHTS CHEAT CARD (CPA 2019)', {
+  page1.drawText('3. RECORD ORGANIZATION NOTE', {
     x: 42,
     y: Math.max(y, 125),
     size: 10.5,
@@ -317,7 +317,7 @@ export async function generateEscalationKitPdf(input: {
   const cheatY = Math.max(y - 16, 108);
   drawWrappedText(
     page1,
-    `NCH Portal: ${CONSUMER_RIGHTS_CHEAT_CARD.nchUrl} (Toll-Free ${CONSUMER_RIGHTS_CHEAT_CARD.nchTollFree} | WhatsApp/SMS ${CONSUMER_RIGHTS_CHEAT_CARD.nchWhatsappSms})\ne-Jagriti Portal: ${CONSUMER_RIGHTS_CHEAT_CARD.eJagritiUrl} (Rs. 0 fee up to Rs. 5 lakh; no lawyer required; file at District Commission where you reside).\n${CONSUMER_RIGHTS_CHEAT_CARD.disclaimer}`,
+    CONSUMER_RIGHTS_CHEAT_CARD.disclaimer,
     { x: 42, y: cheatY, maxWidth: 510, font: regular, size: 8.5, color: rgb(0.3, 0.35, 0.42) },
   );
 

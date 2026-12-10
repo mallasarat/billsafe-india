@@ -74,7 +74,7 @@ export async function getOrCreateBackupState(database: BillSafeDB = db): Promise
     id: 'singleton',
     driveConnected: false,
     forwardingEmail: createForwardingEmail(),
-    onboardingCompleted: false,
+    onboardingCompleted: true,
   };
   await database.reminderBackupState.put(fresh);
   return fresh;

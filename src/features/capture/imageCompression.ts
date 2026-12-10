@@ -7,18 +7,66 @@ export interface PreparedAttachment {
   buffer: ArrayBuffer;
 }
 
+function resolveFileExtension(fileName: string, mimeType: string): string {
+  const mimeLower = (mimeType || '').toLowerCase();
+  if (mimeLower === 'application/pdf') return '.pdf';
+  if (mimeLower === 'image/png') return '.png';
+  if (mimeLower === 'image/webp') return '.webp';
+  if (mimeLower === 'image/jpeg' || mimeLower === 'image/jpg') return '.jpg';
+  const match = /\.([a-z0-9]{2,5})$/i.exec(fileName.trim());
+  return match ? `.${match[1].toLowerCase()}` : '.bin';
+}
+
+export function buildUserBillFileName(
+  userName: string | undefined,
+  originalFileName: string,
+  mimeType: string,
+  existingNames: string[] = [],
+): string {
+  const sanitizedUser = (userName || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 28)
+    .trim();
+  const baseName = `${sanitizedUser || 'User'} bill`;
+  const ext = resolveFileExtension(originalFileName, mimeType);
+  const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()).filter(Boolean));
+
+  let candidate = `${baseName}${ext}`;
+  let suffix = 2;
+  while (taken.has(candidate.toLowerCase())) {
+    candidate = `${baseName} ${suffix}${ext}`;
+    suffix += 1;
+  }
+  return candidate;
+}
+
 /**
  * Compresses images client-side (max 1600px, JPEG 0.82) to keep IndexedDB & Drive sync fast.
  * PDFs and small images are preserved cleanly without blocking offline usage.
  */
-export async function prepareFileForVault(file: File): Promise<PreparedAttachment> {
+export async function prepareFileForVault(
+  file: File,
+  options?: { userName?: string; existingNames?: string[] },
+): Promise<PreparedAttachment> {
   const mimeType = file.type || 'application/octet-stream';
+  const applyNaming = (preparedName: string, preparedMime: string) =>
+    options
+      ? buildUserBillFileName(
+          options.userName,
+          preparedName,
+          preparedMime,
+          options.existingNames,
+        )
+      : preparedName;
 
   if (mimeType === 'application/pdf' || !mimeType.startsWith('image/')) {
     const buffer = await file.arrayBuffer();
+    const rawName = file.name || 'document.pdf';
     return {
       mimeType,
-      fileName: file.name || 'document.pdf',
+      fileName: applyNaming(rawName, mimeType),
       byteSize: buffer.byteLength,
       buffer,
     };
@@ -45,9 +93,10 @@ export async function prepareFileForVault(file: File): Promise<PreparedAttachmen
         bitmap.close();
         if (blob) {
           const buffer = await blob.arrayBuffer();
+          const jpgName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
           return {
             mimeType: 'image/jpeg',
-            fileName: file.name.replace(/\.[^.]+$/, '') + '.jpg',
+            fileName: applyNaming(jpgName, 'image/jpeg'),
             byteSize: buffer.byteLength,
             width: targetW,
             height: targetH,
@@ -62,9 +111,10 @@ export async function prepareFileForVault(file: File): Promise<PreparedAttachmen
   }
 
   const buffer = await file.arrayBuffer();
+  const rawName = file.name || 'image.jpg';
   return {
     mimeType,
-    fileName: file.name || 'image.jpg',
+    fileName: applyNaming(rawName, mimeType),
     byteSize: buffer.byteLength,
     buffer,
   };

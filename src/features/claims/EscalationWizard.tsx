@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Copy, Check, ExternalLink, FileDown } from 'lucide-react';
 import type { AttachmentBlob, BrandSupport, PurchaseRecord, RepairHandover } from '../../db/types';
 import {
-  CONSUMER_RIGHTS_CHEAT_CARD,
   evaluateEscalationReadiness,
   generateNodalOfficerNoticeText,
 } from './escalationEngine';
@@ -119,13 +118,13 @@ export const EscalationWizard: React.FC<EscalationWizardProps> = ({
         </div>
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 700, fontSize: 15 }}>
-            {handover ? 'Since drop-off / dispute' : 'Section 69 statutory window'}
+            {handover ? 'Since drop-off / dispute' : '2-year service record window'}
           </div>
           <div className="muted" style={{ marginTop: 2 }}>
             {handover
               ? `15-day brand reply window (${Math.max(0, 15 - daysElapsed)}d left). `
               : ''}
-            2-year limit until {formatDisplayDate(readiness.limitationDeadline)} (
+            Record window until {formatDisplayDate(readiness.limitationDeadline)} (
             {readiness.limitationDaysRemaining}d left).
           </div>
         </div>
@@ -152,7 +151,7 @@ export const EscalationWizard: React.FC<EscalationWizardProps> = ({
             1
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>Nodal officer notice</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>Brand escalation notice</div>
             <div className="muted" style={{ marginTop: 2 }}>
               Polite, firm email with your invoice, serial, ticket and timeline filled in.
             </div>
@@ -225,9 +224,9 @@ export const EscalationWizard: React.FC<EscalationWizardProps> = ({
           {brandSupport?.nodalOfficerEmail && (
             <a
               className="pill-btn pill-btn-sm"
-              href={`mailto:${brandSupport.nodalOfficerEmail}?subject=${encodeURIComponent(`15-Day Formal Grievance Notice — ${purchase.productName}`)}&body=${encodeURIComponent(noticeText)}`}
+              href={`mailto:${brandSupport.nodalOfficerEmail}?subject=${encodeURIComponent(`15-Day Service Escalation Notice — ${purchase.productName}`)}&body=${encodeURIComponent(noticeText)}`}
             >
-              <ExternalLink size={14} /> Email Nodal Officer
+              <ExternalLink size={14} /> Email Brand Support
             </a>
           )}
         </div>
@@ -251,9 +250,9 @@ export const EscalationWizard: React.FC<EscalationWizardProps> = ({
             2
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>1915 and e-Jagriti bundle</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>Indexed evidence bundle PDF</div>
             <div className="muted" style={{ marginTop: 2 }}>
-              Indexed PDF: synopsis, memo of details, invoice, job card and photos as annexures.
+              Indexed PDF: synopsis, item details, invoice, job card and photos as attachments.
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <StatusTag tone="amber">{readiness.feeSlab.forumName}</StatusTag>
@@ -262,45 +261,39 @@ export const EscalationWizard: React.FC<EscalationWizardProps> = ({
         </div>
       </GlassCard>
 
-      {/* Your Rights, On One Card (Escalation.dc.html) */}
+      {/* Support Summary Card */}
       <GlassCard style={{ padding: '14px 16px' }}>
         <div className="h" style={{ fontSize: 15, fontWeight: 700 }}>
-          Your rights, on one card
+          Escalation readiness summary
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 10 }}>
           <div style={{ background: 'rgba(255,255,255,0.8)', borderRadius: 18, padding: '10px 12px' }}>
             <div className="h" style={{ fontSize: 20, fontWeight: 700 }}>
-              {readiness.feeSlab.feeLabel.split(' ')[0]}
+              {readiness.feeSlab.feeRupeesRange}
             </div>
             <div className="muted" style={{ fontSize: 12 }}>
               {readiness.feeSlab.feeLabel}
             </div>
           </div>
           <div style={{ background: 'rgba(255,255,255,0.8)', borderRadius: 18, padding: '10px 12px' }}>
-            <div className="h" style={{ fontSize: 20, fontWeight: 700 }}>No lawyer</div>
+            <div className="h" style={{ fontSize: 20, fontWeight: 700 }}>15 days</div>
             <div className="muted" style={{ fontSize: 12 }}>
-              file online where you live
+              standard brand reply target
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 10, marginTop: 10, fontSize: 12 }}>
-          <a
-            href={CONSUMER_RIGHTS_CHEAT_CARD.nchUrl}
-            target="_blank"
-            rel="noreferrer"
-            style={{ color: 'var(--violet-link)', fontWeight: 700 }}
-          >
-            NCH 1915
-          </a>
-          <a
-            href={CONSUMER_RIGHTS_CHEAT_CARD.eJagritiUrl}
-            target="_blank"
-            rel="noreferrer"
-            style={{ color: 'var(--violet-link)', fontWeight: 700 }}
-          >
-            e-Jagriti Portal
-          </a>
-        </div>
+        {brandSupport?.grievancePortalUrl && (
+          <div style={{ display: 'flex', gap: 10, marginTop: 10, fontSize: 12 }}>
+            <a
+              href={brandSupport.grievancePortalUrl}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: 'var(--violet-link)', fontWeight: 700 }}
+            >
+              Official {brandSupport.displayName} Support Desk
+            </a>
+          </div>
+        )}
       </GlassCard>
 
       <button type="button" className="cta-primary" disabled={exporting} onClick={handleExportPdf}>

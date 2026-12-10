@@ -4,32 +4,37 @@ import { App } from '../src/app/App';
 import { db, wipeAllLocalData } from '../src/db/schema';
 import { computeGstinCheckDigit } from '../src/features/pakkabill/validator';
 
-describe('BillSafe India Mobile App Shell', () => {
+describe('BillSafe Mobile App Shell', () => {
   beforeEach(async () => {
     await db.open();
     await wipeAllLocalData(db);
   });
 
-  it('renders animated BillSafe landing splash without Continue/Replay buttons and auto-transitions to Home Vault Setup', async () => {
+  it('renders animated BillSafe landing splash, requires login credentials, and enters a fresh empty Shield Dashboard', async () => {
     render(<App landingDurationMs={30} />);
 
     expect(await screen.findByText(/Receipt & deadline protection/i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Continue/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Replay/i })).toBeNull();
 
-    const cta = await screen.findByRole('button', { name: /Protect 3\+ Items Now/i }, { timeout: 3000 });
-    expect(cta).toBeTruthy();
+    expect(await screen.findByText(/Sign in to BillSafe/i, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Vault$/i })).toBeNull();
 
-    fireEvent.click(cta);
-
-    await waitFor(async () => {
-      expect(await db.purchases.count()).toBeGreaterThanOrEqual(3);
+    fireEvent.change(screen.getByLabelText(/Full Name/i), {
+      target: { value: 'Aarav Mehta' },
     });
+    fireEvent.change(screen.getByLabelText(/Phone Number/i), {
+      target: { value: '9876543210' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Vault/i }));
 
+    expect(await screen.findByText(/Hi, Aarav Mehta/i, {}, { timeout: 3000 })).toBeTruthy();
     expect(await screen.findByText(/Total Household Value Protected/i)).toBeTruthy();
+    expect(await screen.findByText(/No items in your shield yet/i)).toBeTruthy();
+    expect(await db.purchases.count()).toBe(0);
   });
 
-  it('supports adding a purchase, handover logging, escalation, resale passport, settings & delete', async () => {
+  it('supports login, adding a purchase, editing, resale passport, settings & logout, and delete', async () => {
     const nativeCalls: string[] = [];
     const origConfirm = window.confirm;
     window.confirm = () => true;
@@ -42,17 +47,33 @@ describe('BillSafe India Mobile App Shell', () => {
         nativeCalls.push(`share:${fileName}`);
         return true;
       },
+      scheduleCalendarEvent: (title: string, _desc: string, dateIso: string) => {
+        nativeCalls.push(`calendar:${title}:${dateIso}`);
+        return true;
+      },
+      sendFeedbackGmail: (toEmail: string, subject: string, body: string) => {
+        nativeCalls.push(`gmail:${toEmail}:${subject}:${body}`);
+        return true;
+      },
     };
 
     try {
       render(<App landingDurationMs={10} />);
 
-      // Skip onboarding after landing auto-transitions
-      const skipBtn = await screen.findByRole('button', { name: /Go to Shield Dashboard/i }, { timeout: 3000 });
-      fireEvent.click(skipBtn);
+      // Sign in with Name and Phone Number
+      expect(await screen.findByText(/Sign in to BillSafe/i, {}, { timeout: 3000 })).toBeTruthy();
+      fireEvent.change(screen.getByLabelText(/Full Name/i), {
+        target: { value: 'Priya Nair' },
+      });
+      fireEvent.change(screen.getByLabelText(/Phone Number/i), {
+        target: { value: '9876543210' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Continue to Vault/i }));
 
-      // Open Scan / Add Bill
-      const addBtn = await screen.findByRole('button', { name: /\+ Add \/ Scan Bill/i });
+      expect(await screen.findByText(/Hi, Priya Nair/i, {}, { timeout: 3000 })).toBeTruthy();
+
+      // Open Scan / Add Bill directly from fresh Shield Dashboard
+      const addBtn = await screen.findByRole('button', { name: /\+ Add \/ Scan Bill/i }, { timeout: 3000 });
       fireEvent.click(addBtn);
 
       fireEvent.change(await screen.findByLabelText(/Product Name/i), {
@@ -73,12 +94,24 @@ describe('BillSafe India Mobile App Shell', () => {
       fireEvent.change(screen.getByLabelText(/Seller 15-Char GSTIN/i), {
         target: { value: `27AAACR5055K1Z${computeGstinCheckDigit('27AAACR5055K1Z')}` },
       });
+      fireEvent.change(screen.getByLabelText(/Payment Mode/i), {
+        target: { value: 'Online' },
+      });
 
       fireEvent.click(screen.getByRole('button', { name: /Save to Shield/i }));
 
       // Wait for ItemHubScreen to mount after async Dexie save
-      const repairTrigger = await screen.findByRole('button', { name: /Going for repair\?/i });
+      expect(await screen.findByRole('button', { name: /1-Tap Claim Kit PDF/i })).toBeTruthy();
       expect(await screen.findByText(/Pakka Bill verified/i)).toBeTruthy();
+      expect(screen.getByText(/^Bought$/i)).toBeTruthy();
+      expect(screen.getByText(/^Expires$/i)).toBeTruthy();
+      expect(screen.queryByText(/^Made$/i)).toBeNull();
+      expect(screen.queryByText(/^End of life$/i)).toBeNull();
+
+      // Repair and 1-Tap Escalation options must NOT appear
+      expect(screen.queryByRole('button', { name: /^Repair$/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Going for repair\?/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /1-Tap Escalation Kit/i })).toBeNull();
 
       // 1-Tap Claim Kit PDF export via BillSafeNative
       fireEvent.click(screen.getByRole('button', { name: /1-Tap Claim Kit PDF/i }));
@@ -86,60 +119,97 @@ describe('BillSafe India Mobile App Shell', () => {
         expect(nativeCalls.some((c) => c.startsWith('share:BillSafe-Claim-Kit-'))).toBe(true);
       });
 
-      // Handover Shield flow
-      fireEvent.click(repairTrigger);
-      fireEvent.change(await screen.findByLabelText(/Service centre/i), {
-        target: { value: 'LG Authorised Madhapur' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: /Save handover proof/i }));
-      await screen.findByRole('button', { name: /Going for repair\?/i });
-      expect(await screen.findByText(/in repair/i)).toBeTruthy();
-
-      // Bottom nav Repair button re-opens handover even after returning to overview
-      fireEvent.click(screen.getByRole('button', { name: /^Repair$/i }));
-      expect(await screen.findByText(/Before you hand it over/i)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /Back to item/i }));
-
-      // Escalation Kit flow + PDF export
-      fireEvent.click(await screen.findByRole('button', { name: /1-Tap Escalation Kit/i }));
-      expect(await screen.findByText(/Claim rejected\? Push back\./i)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /Export escalation bundle/i }));
-      await waitFor(() => {
-        expect(nativeCalls.some((c) => c.startsWith('share:BillSafe-Escalation-'))).toBe(true);
-      });
-      fireEvent.click(screen.getByRole('button', { name: /Back to item/i }));
-
       // Resale Passport flow
       fireEvent.click(await screen.findByRole('button', { name: /Resale pass/i }));
       expect(await screen.findByText(/Sell with proof/i)).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Share to WhatsApp/i })).toBeTruthy();
+      expect(screen.queryByText(/OLX/i)).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: /Back to item/i }));
 
-      // Vault search & filter check
+      // Vault shows all bills & products without In repair, Kacha notes, or AMC due filters
       fireEvent.click(screen.getByRole('button', { name: /^Vault$/i }));
       expect(await screen.findByText(/1 items protected/i)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /^In repair$/i }));
+      expect(screen.queryByRole('button', { name: /^In repair$/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Kacha notes$/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^AMC due$/i })).toBeNull();
       expect(await screen.findByText(/1\.5T Dual Inverter AC/i)).toBeTruthy();
 
-      // Dashboard .ics Sync & Copy Email
-      fireEvent.click(screen.getByRole('button', { name: /^Home$/i }));
-      fireEvent.click(await screen.findByRole('button', { name: /\.ics Sync/i }));
-      expect(nativeCalls).toContain('save:billsafe-india-deadlines.ics');
+      // Open bill from Vault and edit it
+      fireEvent.click(screen.getByText(/1\.5T Dual Inverter AC/i));
+      fireEvent.click(await screen.findByRole('button', { name: /Edit purchase/i }));
+      expect(await screen.findByText(/Edit bill details/i)).toBeTruthy();
+      expect((screen.getByLabelText(/Product Name/i) as HTMLInputElement).value).toBe(
+        '1.5T Dual Inverter AC',
+      );
+      expect((screen.getByLabelText(/Payment Mode/i) as HTMLSelectElement).value).toBe('Online');
 
-      // Settings / Backup flow + Local ZIP export
+      fireEvent.change(screen.getByLabelText(/Product Name/i), {
+        target: { value: '2.0T Dual Inverter Split AC' },
+      });
+      fireEvent.change(screen.getByLabelText(/Store \/ Seller Name/i), {
+        target: { value: 'Reliance Digital' },
+      });
+      fireEvent.change(screen.getByLabelText(/Amount Paid/i), {
+        target: { value: '48500' },
+      });
+      fireEvent.change(screen.getByLabelText(/Payment Mode/i), {
+        target: { value: 'Cash' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+
+      expect(await screen.findByRole('button', { name: /1-Tap Claim Kit PDF/i })).toBeTruthy();
+      expect(await screen.findByText(/2\.0T Dual Inverter Split AC/i)).toBeTruthy();
+      expect(await screen.findByText(/Reliance Digital · ₹48,500/i)).toBeTruthy();
+      expect(await db.purchases.count()).toBe(1);
+
+      // Dashboard Schedule to Calendar & verify removed badges/buttons
+      fireEvent.click(screen.getByRole('button', { name: /^Home$/i }));
+      expect(screen.queryByText(/on Pakka Bills/i)).toBeNull();
+      expect(screen.queryByRole('button', { name: /\.ics Sync/i })).toBeNull();
+      fireEvent.click(await screen.findByRole('button', { name: /Schedule to Calendar/i }));
+      expect(nativeCalls.some((c) => c.startsWith('calendar:BillSafe:'))).toBe(true);
+
+      // Settings / Backup flow + Account Credentials + Local ZIP export
       fireEvent.click(await screen.findByRole('button', { name: /Backup and settings/i }));
-      expect(await screen.findByText(/Backup & DPDP Vault/i)).toBeTruthy();
+      expect(await screen.findByText(/Backup & Privacy Vault/i)).toBeTruthy();
+      expect(await screen.findByText(/Account Credentials/i)).toBeTruthy();
+      expect(screen.getByText(/Priya Nair/i)).toBeTruthy();
+      expect(screen.getByText(/\+91 9876543210/i)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: /Export Local ZIP Backup/i }));
       await waitFor(() => {
-        expect(nativeCalls).toContain('save:billsafe-india-backup.zip');
+        expect(nativeCalls).toContain('save:billsafe-backup.zip');
+      });
+
+      // Send Feedback connected to Gmail
+      fireEvent.change(screen.getByLabelText(/What's the problem\?/i), {
+        target: { value: 'Camera scan did not detect invoice date on PDF receipt.' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Send Feedback via Gmail/i }));
+      await waitFor(() => {
+        expect(
+          nativeCalls.some(
+            (c) =>
+              c.startsWith('gmail:mallasarat200@gmail.com:') &&
+              c.includes('[BillSafe Feedback]') &&
+              c.includes('Camera scan did not detect invoice date on PDF receipt.') &&
+              c.includes('Priya Nair'),
+          ),
+        ).toBe(true);
       });
 
       // Delete purchase from ItemHub
       fireEvent.click(screen.getByRole('button', { name: /^Vault$/i }));
-      fireEvent.click(await screen.findByText(/1\.5T Dual Inverter AC/i));
+      fireEvent.click(await screen.findByText(/2\.0T Dual Inverter Split AC/i));
       fireEvent.click(await screen.findByRole('button', { name: /Delete purchase/i }));
       await waitFor(async () => {
         expect(await db.purchases.count()).toBe(0);
       });
+
+      // Log out returns to LoginScreen
+      fireEvent.click(screen.getByRole('button', { name: /^Home$/i }));
+      fireEvent.click(await screen.findByRole('button', { name: /Backup and settings/i }));
+      fireEvent.click(await screen.findByRole('button', { name: /Log out/i }));
+      expect(await screen.findByText(/Sign in to BillSafe/i)).toBeTruthy();
     } finally {
       window.confirm = origConfirm;
       delete (window as unknown as { BillSafeNative?: unknown }).BillSafeNative;

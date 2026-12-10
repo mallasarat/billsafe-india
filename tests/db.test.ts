@@ -10,7 +10,7 @@ describe('Dexie.js Schema & Migrations', () => {
       id: 'p-100',
       productName: 'MacBook Air M3',
       brandId: 'apple',
-      brandName: 'Apple India',
+      brandName: 'Apple',
       category: 'mobile_laptop',
       storeName: 'Apple Saket',
       normalizedStoreName: 'apple saket',

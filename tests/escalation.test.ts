@@ -5,24 +5,24 @@ import {
   generateNodalOfficerNoticeText,
 } from '../src/features/claims/escalationEngine';
 
-describe('e-Jagriti Fee Slab & Section 69 Escalation Engine', () => {
-  it('assigns ₹0 (Nil) filing fee at District Commission for claims up to ₹5 lakh', () => {
+describe('Service Tier & 2-Year Record Escalation Engine', () => {
+  it('assigns Standard Care Tier and <= ₹5L bracket for claims up to ₹5 lakh', () => {
     const slab = computeConsumerFeeSlab(499_999_00);
-    expect(slab.forumName).toBe('District Commission');
-    expect(slab.feeRupeesRange).toBe('₹0');
+    expect(slab.forumName).toBe('Standard Care Tier');
+    expect(slab.feeRupeesRange).toBe('≤ ₹5L');
   });
 
-  it('assigns ₹200–₹1,000 slab at District Commission for ₹5L to ₹50L claims', () => {
+  it('assigns ₹5L–₹50L tiers at Standard Care Tier for ₹5L to ₹50L claims', () => {
     const slab1 = computeConsumerFeeSlab(650_000_00);
-    expect(slab1.forumName).toBe('District Commission');
-    expect(slab1.feeRupeesRange).toBe('₹200');
+    expect(slab1.forumName).toBe('Standard Care Tier');
+    expect(slab1.feeRupeesRange).toBe('₹5L–₹10L');
 
     const slab2 = computeConsumerFeeSlab(3_500_000_00);
-    expect(slab2.forumName).toBe('District Commission');
-    expect(slab2.feeRupeesRange).toBe('₹1,000');
+    expect(slab2.forumName).toBe('Standard Care Tier');
+    expect(slab2.feeRupeesRange).toBe('₹20L–₹50L');
   });
 
-  it('computes elapsed days and 2-year Section 69 limitation deadline', () => {
+  it('computes elapsed days and 2-year record window deadline', () => {
     const readiness = evaluateEscalationReadiness(
       { amountMinor: 55_000_00, purchaseDate: '2026-01-15' },
       { dropOffDate: '2026-11-01', rejectionDate: '2026-11-10' },
@@ -33,7 +33,7 @@ describe('e-Jagriti Fee Slab & Section 69 Escalation Engine', () => {
     expect(readiness.elapsedDaysSinceRejection).toBe(22);
     expect(readiness.limitationDeadline).toBe('2028-11-10');
     expect(readiness.limitationExpired).toBe(false);
-    expect(readiness.feeSlab.feeRupeesRange).toBe('₹0');
+    expect(readiness.feeSlab.feeRupeesRange).toBe('≤ ₹5L');
   });
 
   it('generates formal 15-day Nodal Officer notice containing invoice, ticket & relief', () => {
@@ -46,7 +46,7 @@ describe('e-Jagriti Fee Slab & Section 69 Escalation Engine', () => {
       purchase: {
         id: 'p-1',
         productName: '1.5T Dual Inverter Split AC',
-        brandName: 'LG India',
+        brandName: 'LG',
         category: 'major_appliance',
         storeName: 'Reliance Digital',
         normalizedStoreName: 'reliance digital',

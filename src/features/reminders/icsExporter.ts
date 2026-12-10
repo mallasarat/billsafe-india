@@ -21,7 +21,7 @@ export function buildDeadlinesIcs(
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//BillSafe India//Consumer Shield v5.1//EN',
+    'PRODID:-//BillSafe//Consumer Shield v5.1//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
   ];
@@ -32,8 +32,8 @@ export function buildDeadlinesIcs(
       ? `BillSafe: ${purchase.brandName} ${purchase.productName} — ${d.componentLabel}`
       : `BillSafe: ${d.componentLabel}`;
     const desc = purchase
-      ? `Store: ${purchase.storeName}\\nInvoice: ${purchase.invoiceNumber || 'N/A'}\\nOpen BillSafe India for Claim Kit & Verified Support.`
-      : 'Open BillSafe India for Claim Kit & Verified Support.';
+      ? `Store: ${purchase.storeName}\\nInvoice: ${purchase.invoiceNumber || 'N/A'}\\nOpen BillSafe for Claim Kit & Verified Support.`
+      : 'Open BillSafe for Claim Kit & Verified Support.';
 
     const dateCompact = toIcsDate(d.dueDate);
     lines.push(

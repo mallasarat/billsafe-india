@@ -1,7 +1,7 @@
 import React from 'react';
-import { Home, Briefcase, Plus, Wrench, FileText } from 'lucide-react';
+import { Home, Briefcase, Plus, FileText } from 'lucide-react';
 
-export type NavTabId = 'home' | 'vault' | 'scan' | 'repair' | 'claims';
+export type NavTabId = 'home' | 'vault' | 'scan' | 'claims';
 
 interface BottomNavProps {
   active: NavTabId;
@@ -9,7 +9,7 @@ interface BottomNavProps {
 }
 
 /**
- * 5-slot floating glass bottom navigation matching Nav.dc.html.
+ * 4-slot floating glass bottom navigation.
  */
 export const BottomNav: React.FC<BottomNavProps> = ({ active, onNavigate }) => {
   return (
@@ -42,16 +42,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({ active, onNavigate }) => {
           onClick={() => onNavigate('scan')}
         >
           <Plus size={24} strokeWidth={2.4} />
-        </button>
-
-        <button
-          type="button"
-          className={`nav-item ${active === 'repair' ? 'active' : ''}`}
-          aria-label="Repair"
-          onClick={() => onNavigate('repair')}
-        >
-          <Wrench size={20} strokeWidth={2.1} />
-          <span>Repair</span>
         </button>
 
         <button

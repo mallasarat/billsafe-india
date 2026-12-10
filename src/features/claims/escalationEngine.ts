@@ -3,56 +3,55 @@ import { addYears, daysBetween, formatDisplayDate, todayIstDateString } from '..
 import { formatInrFromPaise } from '../../lib/inr';
 
 export interface FeeSlabAssessment {
-  forumName: 'District Commission' | 'State Commission' | 'National Commission (NCDRC)';
+  forumName: 'Standard Care Tier' | 'Senior Escalation Tier' | 'Executive Care Tier';
   feeLabel: string;
   feeRupeesRange: string;
   jurisdictionNote: string;
 }
 
 /**
- * Computes Consumer Protection Act, 2019 jurisdiction and statutory filing fee slab
- * strictly based on amountMinor (actual consideration paid in integer paise).
+ * Classifies a warranty/service escalation tier based on item purchase value (amountMinor in paise).
  */
 export function computeConsumerFeeSlab(amountMinor: number): FeeSlabAssessment {
   const rupees = amountMinor / 100;
 
   if (rupees <= 500_000) {
     return {
-      forumName: 'District Commission',
-      feeLabel: '₹0 (Nil) Filing Fee',
-      feeRupeesRange: '₹0',
+      forumName: 'Standard Care Tier',
+      feeLabel: 'Up to ₹5 Lakh Value',
+      feeRupeesRange: '≤ ₹5L',
       jurisdictionNote:
-        'Claims up to ₹5 lakh carry ₹0 filing fee, require no lawyer, and can be filed online at the District Commission where you reside.',
+        'Standard warranty escalation packet with invoice, serial number, and service timeline.',
     };
   }
 
   if (rupees <= 5_000_000) {
     const slab =
-      rupees <= 1_000_000 ? '₹200' : rupees <= 2_000_000 ? '₹400' : '₹1,000';
+      rupees <= 1_000_000 ? '₹5L–₹10L' : rupees <= 2_000_000 ? '₹10L–₹20L' : '₹20L–₹50L';
     return {
-      forumName: 'District Commission',
-      feeLabel: `${slab} Statutory Fee (₹200–₹1,000 slab)`,
+      forumName: 'Standard Care Tier',
+      feeLabel: `${slab} Item Value Tier`,
       feeRupeesRange: slab,
       jurisdictionNote:
-        'District Commission covers consideration paid up to ₹50 lakh; fee is calculated on the amount actually paid.',
+        'High-value item escalation packet for brand head office and customer care review.',
     };
   }
 
   if (rupees <= 20_000_000) {
     return {
-      forumName: 'State Commission',
-      feeLabel: '₹2,000–₹2,500+ Statutory Slab',
-      feeRupeesRange: '₹2,000+',
+      forumName: 'Senior Escalation Tier',
+      feeLabel: '₹50L–₹2Cr Item Value Tier',
+      feeRupeesRange: '₹50L–₹2Cr',
       jurisdictionNote:
-        'State Commission covers consideration paid above ₹50 lakh up to ₹2 crore.',
+        'Senior brand escalation packet for items valued between ₹50 lakh and ₹2 crore.',
     };
   }
 
   return {
-    forumName: 'National Commission (NCDRC)',
-    feeLabel: 'National Commission Fee Slab',
-    feeRupeesRange: '₹7,500+',
-    jurisdictionNote: 'National Commission covers consideration paid above ₹2 crore.',
+    forumName: 'Executive Care Tier',
+    feeLabel: 'Above ₹2Cr Value Tier',
+    feeRupeesRange: '> ₹2Cr',
+    jurisdictionNote: 'Executive brand escalation packet for items valued above ₹2 crore.',
   };
 }
 
@@ -93,12 +92,8 @@ export function evaluateEscalationReadiness(
 }
 
 export const CONSUMER_RIGHTS_CHEAT_CARD = {
-  nchUrl: 'https://consumerhelpline.gov.in',
-  nchTollFree: '1915',
-  nchWhatsappSms: '8800001915',
-  eJagritiUrl: 'https://e-jagriti.gov.in',
   disclaimer:
-    'BillSafe India provides structured document organization using your own records and public NCH / e-Jagriti formats. It does not constitute formal legal advice or representation.',
+    'BillSafe provides structured document organization using your own receipts, photos, and service job cards for brand customer care follow-ups. It does not provide legal advice or representation.',
 } as const;
 
 export function generateNodalOfficerNoticeText(input: {
@@ -114,17 +109,17 @@ export function generateNodalOfficerNoticeText(input: {
   const readiness = evaluateEscalationReadiness(input.purchase, input.handover, today);
 
   return [
-    `To: Grievance / Nodal Officer, ${input.purchase.brandName}${input.nodalEmail ? ` (${input.nodalEmail})` : ''}`,
+    `To: Customer Care & Escalation Team, ${input.purchase.brandName}${input.nodalEmail ? ` (${input.nodalEmail})` : ''}`,
     `Date: ${formatDisplayDate(today)}`,
-    `Subject: Formal 15-Day Consumer Grievance Notice — ${input.purchase.productName} | Invoice ${input.purchase.invoiceNumber || 'N/A'}${input.handover?.ticketNumber ? ` | Job Ticket ${input.handover.ticketNumber}` : ''}`,
+    `Subject: Formal 15-Day Warranty & Service Escalation Notice — ${input.purchase.productName} | Invoice ${input.purchase.invoiceNumber || 'N/A'}${input.handover?.ticketNumber ? ` | Job Ticket ${input.handover.ticketNumber}` : ''}`,
     '',
-    'Dear Nodal / Grievance Officer,',
+    'Dear Customer Care & Escalation Team,',
     '',
-    `I am writing to place on formal record an unresolved warranty/service grievance regarding my ${input.purchase.brandName} ${input.purchase.productName}:`,
+    `I am writing to share a structured record of an unresolved warranty/service request regarding my ${input.purchase.brandName} ${input.purchase.productName}:`,
     `• Product & Model: ${input.purchase.productName}${input.purchase.modelNumber ? ` (${input.purchase.modelNumber})` : ''}`,
     `• Serial / IMEI: ${input.purchase.serialOrImei || 'Attached in Claim Kit'}`,
     `• Purchase Date & Store: ${formatDisplayDate(input.purchase.purchaseDate)} at ${input.purchase.storeName}`,
-    `• Tax Invoice No. & Amount Paid: ${input.purchase.invoiceNumber || 'Attached'} (${formatInrFromPaise(input.purchase.amountMinor)})`,
+    `• Invoice No. & Amount Paid: ${input.purchase.invoiceNumber || 'Attached'} (${formatInrFromPaise(input.purchase.amountMinor)})`,
     input.handover
       ? `• Service Center & Drop-Off: ${input.handover.serviceCenterName} on ${formatDisplayDate(input.handover.dropOffDate)} (Ticket: ${input.handover.ticketNumber || 'Logged'}, ${readiness.elapsedDaysSinceDropOff} days elapsed)`
       : '• Service Status: Warranty / Service support requested',
@@ -132,12 +127,12 @@ export function generateNodalOfficerNoticeText(input: {
       ? `• Written Rejection / Issue Cited: ${input.handover.rejectionReason}`
       : '',
     '',
-    `Requested Relief: ${input.requestedRelief} within 15 calendar days from receipt of this notice.`,
+    `Requested Resolution: ${input.requestedRelief} within 15 calendar days from receipt of this message.`,
     '',
-    'Pre-handover condition photos, Tax Invoice, and Job Card records are preserved and annexed. If this matter remains unresolved after 15 days, I will escalate the indexed record to the National Consumer Helpline (1915) and file online before the Hon’ble District Consumer Disputes Redressal Commission via e-Jagriti under the Consumer Protection Act, 2019.',
+    'Pre-handover condition photos, invoice copy, and job card records are preserved and attached in this packet. Please review and confirm the next resolution step within 15 days.',
     '',
     'Sincerely,',
-    input.buyerName || 'Concerned Consumer',
+    input.buyerName || 'Customer',
     input.buyerPhoneOrEmail ? `Contact: ${input.buyerPhoneOrEmail}` : '',
   ]
     .filter((line) => line !== undefined)

@@ -7,6 +7,8 @@ interface BillSafeNativeBridge {
     text: string,
   ) => boolean;
   saveFile?: (base64Data: string, fileName: string, mimeType: string) => boolean;
+  scheduleCalendarEvent?: (title: string, description: string, dateIso: string) => boolean;
+  sendFeedbackGmail?: (toEmail: string, subject: string, body: string) => boolean;
 }
 
 function getNativeBridge(): BillSafeNativeBridge | undefined {
@@ -100,6 +102,85 @@ export async function shareOrDownloadBytes(options: {
 
   triggerBlobDownload(options.bytes, options.fileName, options.mimeType);
   return 'downloaded';
+}
+
+export interface CalendarScheduleRequest {
+  title: string;
+  description: string;
+  dueDateIso: string;
+  icsFallbackContent: string;
+}
+
+export function scheduleToDeviceCalendar(request: CalendarScheduleRequest): 'native' | 'web' | 'ics' {
+  const nativeBridge = getNativeBridge();
+  if (nativeBridge?.scheduleCalendarEvent) {
+    if (
+      nativeBridge.scheduleCalendarEvent(
+        request.title,
+        request.description,
+        request.dueDateIso,
+      )
+    ) {
+      return 'native';
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine) {
+    const compactDate = request.dueDateIso.replace(/-/g, '');
+    const gcalUrl =
+      `https://calendar.google.com/calendar/render?action=TEMPLATE` +
+      `&text=${encodeURIComponent(request.title)}` +
+      `&dates=${compactDate}/${compactDate}` +
+      `&details=${encodeURIComponent(request.description)}`;
+    const win = window.open(gcalUrl, '_blank', 'noopener,noreferrer');
+    if (win) return 'web';
+  }
+
+  triggerBlobDownload(request.icsFallbackContent, 'billsafe-deadlines.ics', 'text/calendar');
+  return 'ics';
+}
+
+export interface GmailFeedbackRequest {
+  toEmail: string;
+  subject: string;
+  body: string;
+}
+
+export function buildGmailComposeUrl(request: GmailFeedbackRequest): string {
+  return (
+    `https://mail.google.com/mail/?view=cm&fs=1` +
+    `&to=${encodeURIComponent(request.toEmail)}` +
+    `&su=${encodeURIComponent(request.subject)}` +
+    `&body=${encodeURIComponent(request.body)}`
+  );
+}
+
+export function sendFeedbackViaGmail(request: GmailFeedbackRequest): 'native' | 'web' | 'mailto' {
+  const nativeBridge = getNativeBridge();
+  if (nativeBridge?.sendFeedbackGmail) {
+    if (nativeBridge.sendFeedbackGmail(request.toEmail, request.subject, request.body)) {
+      return 'native';
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    const gmailUrl = buildGmailComposeUrl(request);
+    const win = window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+    if (win) return 'web';
+
+    const mailtoUrl =
+      `mailto:${encodeURIComponent(request.toEmail)}` +
+      `?subject=${encodeURIComponent(request.subject)}` +
+      `&body=${encodeURIComponent(request.body)}`;
+    const a = document.createElement('a');
+    a.href = mailtoUrl;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  return 'mailto';
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

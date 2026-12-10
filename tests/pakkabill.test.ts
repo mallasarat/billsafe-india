@@ -5,7 +5,7 @@ import {
   validateGstinChecksum,
 } from '../src/features/pakkabill/validator';
 
-describe('Pakka Bill GSTIN & Rule 46 Validator', () => {
+describe('Pakka Bill GSTIN & Invoice Validator', () => {
   it('validates a genuine 15-character GSTIN with mod-36 checksum', () => {
     const prefix = '27AAACR5055K1Z';
     const check = computeGstinCheckDigit(prefix);
@@ -31,7 +31,7 @@ describe('Pakka Bill GSTIN & Rule 46 Validator', () => {
     expect(validateGstinChecksum('27AAACR5055K0Z5').validFormat).toBe(false); // 13th char cannot be 0
   });
 
-  it('returns verified for complete GST Rule 46 bill', () => {
+  it('returns verified for complete invoice details', () => {
     const gstin = `29AABCU9603R1Z${computeGstinCheckDigit('29AABCU9603R1Z')}`;
     const result = evaluatePakkaBill({
       amountMinor: 42000_00,
@@ -47,7 +47,7 @@ describe('Pakka Bill GSTIN & Rule 46 Validator', () => {
     expect(result.missingFields).toHaveLength(0);
   });
 
-  it('flags possible kacha bill on >= ₹5,000 purchase missing GSTIN or invoice number without blocking save', () => {
+  it('returns calm kacha note on >= ₹5,000 purchase missing GSTIN or invoice number without blocking save', () => {
     const result = evaluatePakkaBill({
       amountMinor: 18500_00,
       storeName: 'Local Mobile Junction',
@@ -57,6 +57,7 @@ describe('Pakka Bill GSTIN & Rule 46 Validator', () => {
     expect(result.status).toBe('kacha_warning');
     expect(result.canSave).toBe(true);
     expect(result.highValueThresholdTriggered).toBe(true);
+    expect(result.guidanceTitle).toBe('Note: Possible Kacha Bill');
     expect(result.guidanceMessage).toContain('Missing GSTIN');
   });
 

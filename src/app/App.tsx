@@ -18,8 +18,9 @@ import { SplashLandingScreen } from '../features/vault/SplashLandingScreen';
 import { DashboardScreen } from '../features/vault/DashboardScreen';
 import { VaultListScreen, type VaultFilter } from '../features/vault/VaultListScreen';
 import { CaptureVerifyScreen } from '../features/capture/CaptureVerifyScreen';
-import { ItemHubScreen } from '../features/vault/ItemHubScreen';
+import { ItemHubScreen, type ItemHubSubView } from '../features/vault/ItemHubScreen';
 import { SettingsBackupScreen } from '../features/backup/SettingsBackupScreen';
+import { LoginScreen } from '../features/auth/LoginScreen';
 import { subscribeSupabaseAuth } from '../features/supabase/supabaseAuth';
 import {
   backgroundSyncPurchaseToSupabase,
@@ -70,9 +71,7 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
   const [tab, setTab] = useState<ActiveTab>('shield');
   const [vaultFilter, setVaultFilter] = useState<VaultFilter>('all');
   const [selectedPurchaseId, setSelectedPurchaseId] = useState<string | null>(null);
-  const [itemInitialSubView, setItemInitialSubView] = useState<
-    'overview' | 'handover' | 'escalation' | 'resale'
-  >('overview');
+  const [itemInitialSubView, setItemInitialSubView] = useState<ItemHubSubView>('overview');
   const [showLanding, setShowLanding] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -116,9 +115,6 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
       setHandovers(h);
       setServiceLogs(s);
       setBackupState(b);
-      if (!b.onboardingCompleted && p.length === 0) {
-        setShowOnboarding(true);
-      }
     } finally {
       setInitialLoading(false);
     }
@@ -258,7 +254,7 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
 
   const openItem = (
     purchaseId: string,
-    initialView: 'overview' | 'handover' | 'escalation' | 'resale' = 'overview',
+    initialView: ItemHubSubView = 'overview',
   ) => {
     setItemInitialSubView(initialView);
     setSelectedPurchaseId(purchaseId);
@@ -277,14 +273,6 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
     } else if (target === 'scan') {
       setSelectedPurchaseId(null);
       setTab('capture');
-    } else if (target === 'repair') {
-      if (selectedPurchase) {
-        openItem(selectedPurchase.id, 'handover');
-      } else {
-        setSelectedPurchaseId(null);
-        setVaultFilter('repair');
-        setTab('vault');
-      }
     } else if (target === 'claims') {
       setSelectedPurchaseId(null);
       setTab('claims');
@@ -296,21 +284,25 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
       ? 'scan'
       : tab === 'claims'
         ? 'claims'
-        : tab === 'vault' && vaultFilter === 'repair'
-          ? 'repair'
-          : tab === 'vault' || Boolean(selectedPurchase)
-            ? 'vault'
-            : 'home';
+        : tab === 'vault' || Boolean(selectedPurchase)
+          ? 'vault'
+          : 'home';
+
+  const isAuthenticated = Boolean(
+    backupState.userName?.trim() && backupState.userPhone?.trim(),
+  );
 
   const viewKey = showLanding
     ? 'landing'
     : initialLoading
       ? 'loading'
-      : showOnboarding
-        ? 'onboarding'
-        : selectedPurchase
-          ? `item-${selectedPurchase.id}-${itemInitialSubView}`
-          : `${tab}-${vaultFilter}`;
+      : !isAuthenticated
+        ? 'login'
+        : showOnboarding
+          ? 'onboarding'
+          : selectedPurchase
+            ? `item-${selectedPurchase.id}-${itemInitialSubView}`
+            : `${tab}-${vaultFilter}`;
 
   if (showLanding) {
     return (
@@ -339,6 +331,15 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
               <div className="skeleton" style={{ height: 110 }} />
               <div className="skeleton" style={{ height: 170 }} />
             </div>
+          ) : !isAuthenticated ? (
+            <LoginScreen
+              initialName={backupState.userName}
+              initialPhone={backupState.userPhone}
+              onLoggedIn={async (updatedState) => {
+                setBackupState(updatedState);
+                await loadAll();
+              }}
+            />
           ) : showOnboarding ? (
             <OnboardingWizard
               driveConnected={backupState.driveConnected}
@@ -355,6 +356,7 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
           ) : selectedPurchase ? (
             <ItemHubScreen
               purchase={selectedPurchase}
+              userName={backupState.userName}
               deadlines={deadlines.filter((d) => d.purchaseId === selectedPurchase.id)}
               attachments={attachments.filter((a) => a.purchaseId === selectedPurchase.id)}
               handovers={handovers.filter((h) => h.purchaseId === selectedPurchase.id)}
@@ -385,7 +387,7 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
             <DashboardScreen
               purchases={purchases}
               deadlines={deadlines}
-              handovers={handovers}
+              userName={backupState.userName}
               isOnline={isOnline}
               noticeBannerText={appConfig.appNoticeBannerText}
               onAddBill={() => setTab('capture')}
@@ -400,13 +402,14 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
             <VaultListScreen
               purchases={purchases}
               deadlines={deadlines}
-              handovers={handovers}
               activeFilter={vaultFilter}
               onChangeFilter={setVaultFilter}
               onSelectItem={(id) => openItem(id, 'overview')}
             />
           ) : tab === 'capture' ? (
             <CaptureVerifyScreen
+              userName={backupState.userName}
+              autoStartCamera={!sharedFiles?.length}
               initialSharedFiles={sharedFiles}
               initialSharedNote={sharedNote}
               onClearSharedFiles={() => {
@@ -428,18 +431,18 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
           ) : tab === 'claims' ? (
             <div className="stagger-list" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
-                <div className="lab">Escalation &amp; Consumer Rights</div>
+                <div className="lab">Warranty &amp; Service Support</div>
                 <div className="h" style={{ fontSize: 28, fontWeight: 700 }}>
                   Claims
                 </div>
               </div>
               <GlassCard>
                 <div className="h" style={{ fontSize: 16, fontWeight: 700 }}>
-                  1-Tap Nodal Officer, NCH 1915 &amp; e-Jagriti
+                  1-Tap Warranty &amp; Claim Kit
                 </div>
                 <div className="muted" style={{ marginTop: 4 }}>
-                  Pick any protected item below to generate its formal 15-day notice and indexed PDF
-                  bundle. Claims up to ₹5 lakh carry ₹0 filing fee.
+                  Pick any protected item below to view warranty details, verified brand support,
+                  or export a 1-Tap Claim Kit PDF.
                 </div>
               </GlassCard>
               {purchases.length === 0 ? (
@@ -447,30 +450,27 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
                   No items in your vault yet. Tap + below to scan or add a purchase first.
                 </GlassCard>
               ) : (
-                purchases.map((p) => {
-                  const activeHandover = handovers.find(
-                    (h) => h.purchaseId === p.id && h.status !== 'resolved',
-                  );
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="glass glass-card glass-interactive"
-                      onClick={() => openItem(p.id, 'escalation')}
-                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 15 }}>{p.productName}</div>
-                        <div className="muted">
-                          {p.brandName} · {p.storeName}
-                        </div>
+                purchases.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="glass glass-card glass-interactive"
+                    onClick={() => openItem(p.id, 'overview')}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="text-truncate" style={{ fontWeight: 700, fontSize: 15 }}>
+                        {p.productName}
                       </div>
-                      <StatusTag tone={activeHandover ? 'coral' : 'lime'}>
-                        {activeHandover ? 'Dispute active' : 'Open kit'}
-                      </StatusTag>
-                    </button>
-                  );
-                })
+                      <div className="muted text-truncate">
+                        {p.brandName} · {p.storeName}
+                      </div>
+                    </div>
+                    <StatusTag tone="lime" style={{ flex: 'none' }}>
+                      Open kit
+                    </StatusTag>
+                  </button>
+                ))
               )}
             </div>
           ) : (
@@ -485,7 +485,9 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
         </div>
       </main>
 
-      <BottomNav active={navActive} onNavigate={handleNav} />
+      {isAuthenticated && !initialLoading && (
+        <BottomNav active={navActive} onNavigate={handleNav} />
+      )}
     </div>
   );
 };

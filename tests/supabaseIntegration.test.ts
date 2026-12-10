@@ -13,15 +13,20 @@ const mockRemoveChannel = vi.fn();
 const mockStorageUpload = vi.fn();
 const mockStorageDownload = vi.fn();
 const mockStorageRemove = vi.fn();
+const mockStorageList = vi.fn(async () => ({ data: [] as Array<{ name: string; id?: string }>, error: null }));
 const mockUpsert = vi.fn();
 const mockSignInWithIdToken = vi.fn();
 const mockSignOut = vi.fn();
+const mockGetSession = vi.fn(async () => ({
+  data: { session: null as { user: { id: string } } | null },
+}));
 const mockSelectByTable = vi.fn(async (_table: string) => ({ data: [] as Array<Record<string, unknown>>, error: null }));
+const mockDeleteEq = vi.fn(async (_table: string, _col: string, _val: string) => ({ error: null }));
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(() => ({
     auth: {
-      getSession: vi.fn(async () => ({ data: { session: null } })),
+      getSession: mockGetSession,
       onAuthStateChange: vi.fn(() => ({
         data: { subscription: { unsubscribe: vi.fn() } },
       })),
@@ -34,7 +39,7 @@ vi.mock('@supabase/supabase-js', () => ({
         eq: vi.fn(async () => mockSelectByTable(table)),
       })),
       delete: vi.fn(() => ({
-        eq: vi.fn(async () => ({ error: null })),
+        eq: vi.fn((col: string, val: string) => mockDeleteEq(table, col, val)),
       })),
     })),
     storage: {
@@ -42,6 +47,7 @@ vi.mock('@supabase/supabase-js', () => ({
         upload: mockStorageUpload,
         download: mockStorageDownload,
         remove: mockStorageRemove,
+        list: mockStorageList,
       })),
     },
     channel: vi.fn(() => {
@@ -365,5 +371,59 @@ describe('Supabase Vault Sync, Storage, Auth Bridge & Realtime', () => {
     clearRuntimeSupabaseConfig();
     expect(configListener).toHaveBeenCalledTimes(2);
     window.removeEventListener('billsafeSupabaseConfigChanged', configListener);
+  });
+
+  it('deletes ONLY the signed-in user own Postgres rows and Storage folder on DPDP delete', async () => {
+    const { saveRuntimeSupabaseConfig } = await import('../src/features/supabase/supabaseClient');
+    const { deleteAllCloudVaultData } = await import('../src/features/supabase/supabaseSync');
+
+    saveRuntimeSupabaseConfig({
+      url: 'https://demo-project.supabase.co',
+      anonKey: 'sb_publishable_mock_key_123456789012345',
+    });
+
+    // Reject if active session belongs to a different user
+    mockGetSession.mockResolvedValueOnce({
+      data: { session: { user: { id: 'other-user-99' } } },
+    });
+    await expect(deleteAllCloudVaultData('supa-user-1')).rejects.toThrow(/mismatch/i);
+    expect(mockDeleteEq).not.toHaveBeenCalled();
+
+    // Allow only matching user and filter out any non-owned Storage paths
+    mockGetSession.mockResolvedValueOnce({
+      data: { session: { user: { id: 'supa-user-1' } } },
+    });
+    mockSelectByTable.mockImplementation(async (table: string) => {
+      if (table === 'attachments') {
+        return {
+          data: [
+            { storage_path: 'supa-user-1/pur-1/att-1' },
+            { storage_path: 'other-user-99/pur-2/att-secret' },
+          ],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    });
+    mockStorageList.mockResolvedValueOnce({
+      data: [{ name: 'pur-1', id: 'att-orphaned' }],
+      error: null,
+    });
+    mockStorageRemove.mockResolvedValue({ error: null });
+
+    await deleteAllCloudVaultData('supa-user-1');
+
+    expect(mockStorageRemove).toHaveBeenCalledWith([
+      'supa-user-1/pur-1/att-1',
+      'supa-user-1/pur-1',
+    ]);
+    expect(mockStorageRemove.mock.calls[0]?.[0]).not.toContain('other-user-99/pur-2/att-secret');
+
+    expect(mockDeleteEq).toHaveBeenCalledWith('attachments', 'user_id', 'supa-user-1');
+    expect(mockDeleteEq).toHaveBeenCalledWith('service_logs', 'user_id', 'supa-user-1');
+    expect(mockDeleteEq).toHaveBeenCalledWith('handovers', 'user_id', 'supa-user-1');
+    expect(mockDeleteEq).toHaveBeenCalledWith('deadlines', 'user_id', 'supa-user-1');
+    expect(mockDeleteEq).toHaveBeenCalledWith('purchases', 'user_id', 'supa-user-1');
+    expect(mockDeleteEq).toHaveBeenCalledWith('profiles', 'id', 'supa-user-1');
   });
 });

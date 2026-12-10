@@ -59,7 +59,7 @@ export function buildResalePassportSummary(
     storeName: purchase.storeName,
     remainingWarrantyBadge,
     serviceHistorySummary,
-    verifiedFooter: 'Verified via BillSafe India (Sensitive Personal & Payment Fields Redacted)',
+    verifiedFooter: 'Verified via BillSafe (Sensitive Personal & Payment Fields Redacted)',
     redactionBoxesApplied:
       customBoxes && customBoxes.length > 0 ? customBoxes : DEFAULT_AUTO_REDACTION_BOXES,
   };

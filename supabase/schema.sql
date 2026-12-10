@@ -1,5 +1,5 @@
 -- =============================================================================
--- BillSafe India — Supabase Postgres, Row Level Security, Storage & Realtime
+-- BillSafe — Supabase Postgres, Row Level Security, Storage & Realtime
 -- Run this script once in the Supabase Dashboard -> SQL Editor.
 -- =============================================================================
 
@@ -29,6 +29,11 @@ create policy "Users can update own profile"
   on public.profiles for update
   using (auth.uid() = id)
   with check (auth.uid() = id);
+
+drop policy if exists "Users can delete own profile" on public.profiles;
+create policy "Users can delete own profile"
+  on public.profiles for delete
+  using (auth.uid() = id);
 
 -- 2. Purchases
 create table if not exists public.purchases (

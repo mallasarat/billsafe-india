@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { computeGstinCheckDigit } from '../src/features/pakkabill/validator';
-import { extractTextFromPdfBuffer, parseIndianInvoiceText } from '../src/features/capture/ocrParser';
+import {
+  cleanOcrText,
+  extractTextFromPdfBuffer,
+  parseIndianInvoiceText,
+} from '../src/features/capture/ocrParser';
 import { runDocumentOcr } from '../src/features/capture/ocrRunner';
 
 const VALID_GSTIN = `27AAACR5055K1Z${computeGstinCheckDigit('27AAACR5055K1Z')}`;
@@ -30,7 +34,7 @@ describe('M3 OCR, Barcode & Digital PDF Extraction', () => {
     expect(res.amountMinor).toBe(42_490_00);
     expect(res.storeName?.value).toBe('Croma');
     expect(res.storeType?.value).toBe('offline');
-    expect(res.brandName?.value).toBe('LG India');
+    expect(res.brandName?.value).toBe('LG');
     expect(res.category?.value).toBe('major_appliance');
     expect(res.paymentMode?.value).toBe('UPI');
     expect(res.hasTaxMention).toBe(true);
@@ -55,11 +59,11 @@ describe('M3 OCR, Barcode & Digital PDF Extraction', () => {
       barcodes: ['356789012345678'],
     });
 
-    expect(res.storeName?.value).toBe('Amazon India');
+    expect(res.storeName?.value).toBe('Amazon');
     expect(res.storeType?.value).toBe('online');
     expect(res.purchaseDate?.value).toBe('2026-10-12');
     expect(res.amountRupees?.value).toBe('114900');
-    expect(res.brandName?.value).toBe('Apple India');
+    expect(res.brandName?.value).toBe('Apple');
     expect(res.serialOrImei).toEqual({ value: '356789012345678', confidence: 'high' });
   });
 
@@ -97,6 +101,63 @@ describe('M3 OCR, Barcode & Digital PDF Extraction', () => {
     expect(runRes.extraction.invoiceNumber?.value).toBe('VS-2026-505');
     expect(runRes.extraction.purchaseDate?.value).toBe('2026-11-05');
     expect(runRes.extraction.amountRupees?.value).toBe('36500');
+  });
+
+  it('handles messy camera OCR formatting: GST% on total line, 2-digit dates, table headers, and Model/Serial Number', () => {
+    const messyCameraText = `
+      SHARMA ELECTRONICS PVT LTD
+      TAX INVOICE
+      GSTIN: 27 AAACR 5055K 1Z${computeGstinCheckDigit('27AAACR5055K1Z')}
+      Bill No: INV-8821
+      Date: 15/08/26
+      Description   HSN   Qty   Amount
+      Sony Bravia 55 inch 4K TV   8528   1   89, 990.00
+      Model Number: XR-55A80L
+      Serial Number: SN-99401234
+      Total (Incl. 18% GST)   89, 990.00
+      Paid by PhonePe
+    `;
+
+    const res = parseIndianInvoiceText(messyCameraText, { ocrConfidence: 78 });
+
+    expect(res.storeName?.value).toBe('SHARMA ELECTRONICS PVT LTD');
+    expect(res.brandName?.value).toBe('Sony');
+    expect(res.category?.value).toBe('major_appliance');
+    expect(res.productName?.value).toContain('Sony Bravia 55 inch 4K TV');
+    expect(res.purchaseDate?.value).toBe('2026-08-15');
+    expect(res.amountRupees?.value).toBe('89990');
+    expect(res.invoiceNumber?.value).toBe('INV-8821');
+    expect(res.sellerGstin?.value).toBe(VALID_GSTIN);
+    expect(res.modelNumber?.value).toBe('XR-55A80L');
+    expect(res.serialOrImei?.value).toBe('SN-99401234');
+    expect(res.paymentMode?.value).toBe('PhonePe');
+  });
+
+  it('post-processes OCR noise: strips border artifacts and fixes O/0, G5TIN, T0TAL, R5. substitutions', () => {
+    const noisyRaw = `
+      ==================
+      | Sold By: Croma Electronics |
+      | G5TIN: ${VALID_GSTIN} |
+      | INV0ICE No: CRM-2O26-77 |
+      | Date: 15/O8/2026 |
+      | Description: LG 1.5T Split AC |
+      | T0TAL AM0UNT: R5. 42,49O.OO |
+      ------------------
+    `;
+
+    const cleaned = cleanOcrText(noisyRaw);
+    expect(cleaned).not.toContain('==================');
+    expect(cleaned).not.toContain('|');
+    expect(cleaned).toContain('GSTIN:');
+    expect(cleaned).toContain('INVOICE No:');
+    expect(cleaned).toContain('TOTAL AMOUNT: Rs. 42,490.00');
+    expect(cleaned).toContain('15/08/2026');
+
+    const res = parseIndianInvoiceText(noisyRaw, { ocrConfidence: 82 });
+    expect(res.sellerGstin?.value).toBe(VALID_GSTIN);
+    expect(res.purchaseDate?.value).toBe('2026-08-15');
+    expect(res.amountRupees?.value).toBe('42490');
+    expect(res.brandName?.value).toBe('LG');
   });
 
   it('never throws on unreadable or empty input (Gate C)', () => {

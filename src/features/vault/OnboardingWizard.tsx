@@ -23,7 +23,7 @@ const QUICK_HOUSEHOLD_TEMPLATES: QuickHouseholdTemplate[] = [
     key: 'phone',
     label: 'Primary Smartphone',
     defaultProduct: 'Smartphone',
-    defaultBrand: 'Samsung India',
+    defaultBrand: 'Samsung',
     category: 'mobile_laptop',
     defaultRupees: 28000,
   },
@@ -31,7 +31,7 @@ const QUICK_HOUSEHOLD_TEMPLATES: QuickHouseholdTemplate[] = [
     key: 'laptop',
     label: 'Work / Home Laptop',
     defaultProduct: 'Laptop',
-    defaultBrand: 'Apple India',
+    defaultBrand: 'Apple',
     category: 'mobile_laptop',
     defaultRupees: 65000,
   },
@@ -39,7 +39,7 @@ const QUICK_HOUSEHOLD_TEMPLATES: QuickHouseholdTemplate[] = [
     key: 'ac',
     label: 'Split / Window AC',
     defaultProduct: '1.5T Inverter Split AC',
-    defaultBrand: 'LG India',
+    defaultBrand: 'LG',
     category: 'major_appliance',
     defaultRupees: 40000,
   },
@@ -47,7 +47,7 @@ const QUICK_HOUSEHOLD_TEMPLATES: QuickHouseholdTemplate[] = [
     key: 'fridge',
     label: 'Refrigerator',
     defaultProduct: 'Double Door Refrigerator',
-    defaultBrand: 'Whirlpool India',
+    defaultBrand: 'Whirlpool',
     category: 'major_appliance',
     defaultRupees: 32000,
   },
@@ -63,7 +63,7 @@ const QUICK_HOUSEHOLD_TEMPLATES: QuickHouseholdTemplate[] = [
     key: 'vehicle',
     label: 'Two-Wheeler / Car',
     defaultProduct: 'Activa / Two-Wheeler',
-    defaultBrand: 'Honda 2Wheelers / Cars India',
+    defaultBrand: 'Honda 2Wheelers / Cars',
     category: 'vehicle',
     defaultRupees: 92000,
   },
@@ -80,7 +80,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onConnectDriveClick,
   driveConnected,
 }) => {
-  const [selectedKeys, setSelectedKeys] = useState<string[]>(['phone', 'ac', 'ro']);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [purchaseDate, setPurchaseDate] = useState<string>(todayIstDateString());
   const [saving, setSaving] = useState(false);
 

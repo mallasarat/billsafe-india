@@ -1,7 +1,7 @@
 import { db, getOrCreateBackupState } from '../../db/schema';
 import { exportVaultToZip, importVaultFromZip } from './zipBackup';
 
-const DRIVE_BACKUP_FILENAME = 'billsafe-india-vault.zip';
+const DRIVE_BACKUP_FILENAME = 'billsafe-vault.zip';
 
 export interface DriveSyncStatus {
   configured: boolean;

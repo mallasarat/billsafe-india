@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "BillSafe India",
+    "name": "BillSafe",
     "tagline": "Never get cheated by a kacha bill, fake service center, or unfair warranty rejection.",
     "offlineReady": "100% Offline Ready",
     "nav": {
@@ -24,11 +24,11 @@
     "totalProtected": "Total Household Value Protected",
     "itemsProtected": "Items in Shield",
     "urgentActions": "Urgent Deadlines & Alerts",
-    "kachaAlerts": "Kacha Bill Counter Alerts",
+    "kachaAlerts": "Kacha Bill Notes",
     "forwardEmailTitle": "Free Forward-to-Email Intake",
     "forwardEmailCopy": "Copy Address",
     "forwardEmailCopied": "Copied!",
-    "syncCalendar": "Sync Deadlines to Calendar (.ics)",
+    "syncCalendar": "Schedule to Calendar",
     "addScanBill": "Add / Scan Bill",
     "emptyState": "No items in your shield yet. Start with your phone, laptop, AC, fridge, or vehicle."
   },
@@ -36,12 +36,12 @@
     "verifiedTitle": "Pakka Bill Verified",
     "verifiedDesc": "Valid 15-character GSTIN checksum, invoice number, seller name, and tax details present.",
     "incompleteTitle": "Incomplete Bill Details",
-    "incompleteDesc": "Some GST Rule 46 fields are missing. Verify invoice number, seller name, and tax breakup.",
-    "kachaTitle": "Possible Kacha Bill Warning",
-    "kachaDesc": "Missing GSTIN or Tax Invoice number. Brands often reject rough estimates during warranty claims—ask the shop for a proper GST Tax Invoice before leaving.",
+    "incompleteDesc": "Some invoice fields are missing. Verify invoice number, seller name, and tax breakup.",
+    "kachaTitle": "Note: Possible Kacha Bill",
+    "kachaDesc": "Missing GSTIN or invoice number. Brands often ask for a proper invoice during warranty claims—request one before leaving if available.",
     "exemptTitle": "Exempt / Secondhand Purchase",
-    "exemptDesc": "Marked exempt from standard GST Tax Invoice requirement.",
-    "exemptToggle": "Exempt / Composition Seller / Secondhand Purchase"
+    "exemptDesc": "Marked exempt from standard retail invoice requirement.",
+    "exemptToggle": "Exempt Seller / Secondhand Purchase"
   },
   "handover": {
     "title": "Service Drop-Off Mode (Handover Shield)",
@@ -55,7 +55,7 @@
     "claimKit": "1-Tap Claim Kit PDF",
     "escalationKit": "1-Tap Escalation Kit",
     "resalePassport": "Create Resale Passport",
-    "disclaimer": "Disclaimer: BillSafe India organizes user-provided evidence into standard public formats for brand Nodal Officers, NCH (1915), and e-Jagriti. This does not constitute formal legal advice."
+    "disclaimer": "Disclaimer: BillSafe organizes user-provided receipts, photos, and job cards into clean PDF bundles for brand support and service follow-ups."
   },
   "settings": {
     "backupTitle": "Zero-Loss Backup & Sync",
@@ -64,7 +64,7 @@
     "zipExport": "Export Local ZIP Backup",
     "zipImport": "Restore from ZIP Backup",
     "dpdpDelete": "Delete All My Data",
-    "dpdpConfirm": "This permanently deletes all local records, photos, and Drive sync metadata from this device. Continue?",
-    "grievanceLabel": "DPDP Grievance & Contact"
+    "dpdpConfirm": "This permanently deletes ONLY your own data on this device (and your own signed-in Supabase cloud vault if connected). Other users' data is never affected. Continue?",
+    "grievanceLabel": "Privacy & Support Contact"
   }
 }

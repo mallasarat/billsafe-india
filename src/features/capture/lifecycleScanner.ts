@@ -44,7 +44,7 @@ const MONTH_MAP: Record<string, string> = {
 };
 
 /**
- * Extracts Month & Year of Manufacture (YYYY-MM) from Legal Metrology box labels or rating plates.
+ * Extracts Month & Year of Manufacture (YYYY-MM) from box labels or rating plates.
  */
 export function extractMfgDate(rawText: string): string | undefined {
   // Pattern 1: MFG 08/2025 or MFD: 08-2025 or Month & Year of Manufacture: 08/2025
@@ -85,7 +85,6 @@ export function extractBisRegistration(rawText: string): {
     return {
       bisRegistrationNumber: reg,
       bisType: 'CRS',
-      bisLookupUrl: `https://www.crsbis.in/BIS/Lims_registrationc.do?regNo=${encodeURIComponent(reg)}`,
     };
   }
 
@@ -95,7 +94,6 @@ export function extractBisRegistration(rawText: string): {
     return {
       bisRegistrationNumber: reg,
       bisType: 'ISI',
-      bisLookupUrl: 'https://www.bis.gov.in/know-your-standard/',
     };
   }
 
@@ -114,7 +112,7 @@ export function computeExpectedEndOfLife(
 }
 
 /**
- * Evaluates Legal Metrology box labels / appliance rating plates.
+ * Evaluates box labels / appliance rating plates.
  * Flags 12+ month old stock at the shop counter (high priority for batteries/tires).
  */
 export function analyzeLifecycleLabel(input: {
@@ -130,8 +128,45 @@ export function analyzeLifecycleLabel(input: {
   const mfgDate = input.mfgDate || (raw ? extractMfgDate(raw) : undefined);
   const bis = raw ? extractBisRegistration(raw) : {};
 
-  const modelMatch = /(?:MODEL(?:\s*NO\.?)?|MOD)\s*[:#-]?\s*([A-Z0-9-]{4,24})/i.exec(raw);
-  const serialMatch = /(?:S\/N|SERIAL(?:\s*NO\.?)?|IMEI)\s*[:#-]?\s*([A-Z0-9-]{6,24})/i.exec(raw);
+  const GENERIC_LABEL_TOKENS = new Set([
+    'NO',
+    'NUMBER',
+    'NAME',
+    'CODE',
+    'ID',
+    'DATE',
+    'SERIAL',
+    'MODEL',
+    'PRICE',
+    'MRP',
+    'QTY',
+    'NA',
+    'NONE',
+  ]);
+
+  const modelRegex =
+    /(?:MODEL\s*(?:NO\.?|NUMBER|NAME|CODE|ID)?|M\/N|MOD(?:EL)?\.?)\s*[:#=-]?\s*([A-Z0-9][A-Z0-9/_-]{3,23})/gi;
+  let modelCandidate: string | undefined;
+  let mm: RegExpExecArray | null;
+  while ((mm = modelRegex.exec(raw)) !== null) {
+    const token = mm[1].trim();
+    if (!GENERIC_LABEL_TOKENS.has(token.toUpperCase()) && /[0-9]/.test(token)) {
+      modelCandidate = token;
+      break;
+    }
+  }
+
+  const serialRegex =
+    /(?:S\/N|SERIAL\s*(?:NO\.?|NUMBER|ID)?|SR\.?\s*NO\.?|SL\.?\s*NO\.?|IMEI(?:\s*\/?\s*SN|\s*NO\.?|\s*[12])?)\s*[:#=-]?\s*([A-Z0-9][A-Z0-9/_-]{5,23})/gi;
+  let serialCandidate: string | undefined;
+  let sm: RegExpExecArray | null;
+  while ((sm = serialRegex.exec(raw)) !== null) {
+    const token = sm[1].trim();
+    if (!GENERIC_LABEL_TOKENS.has(token.toUpperCase()) && /[0-9]/.test(token)) {
+      serialCandidate = token;
+      break;
+    }
+  }
 
   let mfgAgeMonths: number | undefined;
   let oldStockWarning = false;
@@ -160,8 +195,8 @@ export function analyzeLifecycleLabel(input: {
     bisRegistrationNumber: bis.bisRegistrationNumber,
     bisType: bis.bisType,
     bisLookupUrl: bis.bisLookupUrl,
-    modelNumber: modelMatch?.[1],
-    serialOrImei: serialMatch?.[1],
+    modelNumber: modelCandidate,
+    serialOrImei: serialCandidate,
     expectedEndOfLife: computeExpectedEndOfLife(input.category, input.purchaseDate, mfgDate),
   };
 }

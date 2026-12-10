@@ -1,17 +1,16 @@
 import React, { useState } from 'react';
 import { Search } from 'lucide-react';
-import type { Deadline, PurchaseRecord, RepairHandover } from '../../db/types';
+import type { Deadline, PurchaseRecord } from '../../db/types';
 import { formatInrFromPaise } from '../../lib/inr';
 import { todayIstDateString } from '../../lib/date';
 import { getDeadlineUrgency } from '../deadlines/engine';
 import { CategoryTile, GlassCard, StatusTag } from '../../components';
 
-export type VaultFilter = 'all' | 'expiring' | 'repair' | 'kacha' | 'amc' | 'expired';
+export type VaultFilter = 'all' | 'expiring' | 'expired';
 
 interface VaultListScreenProps {
   purchases: PurchaseRecord[];
   deadlines: Deadline[];
-  handovers: RepairHandover[];
   activeFilter: VaultFilter;
   onChangeFilter: (f: VaultFilter) => void;
   onSelectItem: (purchaseId: string) => void;
@@ -20,7 +19,6 @@ interface VaultListScreenProps {
 export const VaultListScreen: React.FC<VaultListScreenProps> = ({
   purchases,
   deadlines,
-  handovers,
   activeFilter,
   onChangeFilter,
   onSelectItem,
@@ -34,10 +32,6 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
     arr.push(d);
     deadlinesByPurchase.set(d.purchaseId, arr);
   }
-
-  const activeRepairSet = new Set(
-    handovers.filter((h) => h.status !== 'resolved').map((h) => h.purchaseId),
-  );
 
   const filtered = purchases.filter((p) => {
     const q = query.trim().toLowerCase();
@@ -57,20 +51,11 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
 
     const itemDeadlines = deadlinesByPurchase.get(p.id) || [];
 
-    if (activeFilter === 'kacha') return p.pakkaBillStatus === 'kacha_warning';
-    if (activeFilter === 'repair') return activeRepairSet.has(p.id);
     if (activeFilter === 'expiring') {
       return itemDeadlines.some((d) => {
         const u = getDeadlineUrgency(d, today);
         return d.status === 'active' && u.daysRemaining >= 0 && u.daysRemaining <= 45;
       });
-    }
-    if (activeFilter === 'amc') {
-      return itemDeadlines.some(
-        (d) =>
-          (d.type === 'amc' || d.type === 'service' || d.type === 'renewal') &&
-          d.status === 'active',
-      );
     }
     if (activeFilter === 'expired') {
       return (
@@ -84,9 +69,6 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
   const filters: Array<{ id: VaultFilter; label: string }> = [
     { id: 'all', label: 'All' },
     { id: 'expiring', label: 'Expiring soon' },
-    { id: 'repair', label: 'In repair' },
-    { id: 'kacha', label: 'Kacha warning' },
-    { id: 'amc', label: 'AMC due' },
     { id: 'expired', label: 'Expired' },
   ];
 
@@ -143,15 +125,10 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
       </div>
 
       {filtered.length === 0 ? (
-        <GlassCard className="muted">
-          {activeFilter === 'repair'
-            ? 'No items currently in repair. Open any item in All and tap "Going for repair?" to log a handover.'
-            : 'No matching items found in this view.'}
-        </GlassCard>
+        <GlassCard className="muted">No matching items found in this view.</GlassCard>
       ) : (
         <div className="stagger-list" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {filtered.map((p) => {
-            const isRepair = activeRepairSet.has(p.id);
             const itemDeadlines = deadlinesByPurchase.get(p.id) || [];
             const nextActive = itemDeadlines
               .filter((d) => d.status === 'active')
@@ -162,7 +139,7 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
               p.pakkaBillStatus === 'verified'
                 ? { tone: 'mint' as const, label: 'Pakka Bill' }
                 : p.pakkaBillStatus === 'kacha_warning'
-                  ? { tone: 'coral' as const, label: 'Possible kacha bill' }
+                  ? { tone: 'lavender' as const, label: 'Note: Kacha bill' }
                   : p.pakkaBillStatus === 'exempt'
                     ? { tone: 'lavender' as const, label: 'Exempt' }
                     : { tone: 'amber' as const, label: 'Incomplete bill' };
@@ -183,9 +160,11 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
                 }}
               >
                 <CategoryTile category={p.category} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 16 }}>{p.productName}</div>
-                  <div className="muted" style={{ marginTop: 1 }}>
+                <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                  <div className="text-truncate" style={{ fontWeight: 700, fontSize: 16 }}>
+                    {p.productName}
+                  </div>
+                  <div className="muted text-truncate" style={{ marginTop: 1 }}>
                     {p.storeName} · {formatInrFromPaise(p.amountMinor)}
                   </div>
                   <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -197,7 +176,6 @@ export const VaultListScreen: React.FC<VaultListScreenProps> = ({
                           : `${nextActive.d.componentLabel.split(' ')[0]} to ${nextActive.d.dueDate.slice(0, 4)}`}
                       </StatusTag>
                     )}
-                    {isRepair && <StatusTag tone="amber">In repair</StatusTag>}
                     {p.protectionPlan && (
                       <StatusTag tone="lilac">{p.protectionPlan.providerName}</StatusTag>
                     )}

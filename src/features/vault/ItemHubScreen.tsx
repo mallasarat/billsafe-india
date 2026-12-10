@@ -4,10 +4,10 @@ import {
   MessageCircle,
   MapPin,
   FileDown,
-  Scale,
   CheckCircle2,
   Upload,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import { db } from '../../db/schema';
 import type {
@@ -24,21 +24,23 @@ import { buildOfficialSupportFallbackUrl, findBrandInCatalog } from '../claims/b
 import { generateClaimKitPdf } from '../claims/pdfGenerator';
 import { shareOrDownloadBytes } from '../../lib/download';
 import { prepareFileForVault } from '../capture/imageCompression';
-import { HandoverShieldModal } from '../handover/HandoverShieldModal';
-import { EscalationWizard } from '../claims/EscalationWizard';
+import { CaptureVerifyScreen } from '../capture/CaptureVerifyScreen';
 import { ResalePassportModal } from '../resale/ResalePassportModal';
 import { backgroundDeletePurchaseFromSupabase } from '../supabase/supabaseSync';
 import { BackHeader, GlassCard, StatusTag } from '../../components';
 
+export type ItemHubSubView = 'overview' | 'resale' | 'edit';
+
 interface ItemHubScreenProps {
   purchase: PurchaseRecord;
+  userName?: string;
   deadlines: Deadline[];
   attachments: AttachmentBlob[];
   handovers: RepairHandover[];
   serviceLogs: ServiceLog[];
-  initialSubView?: 'overview' | 'handover' | 'escalation' | 'resale';
+  initialSubView?: ItemHubSubView;
   enableCloudVaultSync?: boolean;
-  onSubViewChange?: (subView: 'overview' | 'handover' | 'escalation' | 'resale') => void;
+  onSubViewChange?: (subView: ItemHubSubView) => void;
   onBack: () => void;
   onDeleted: () => void;
   onChanged?: () => Promise<void> | void;
@@ -46,6 +48,7 @@ interface ItemHubScreenProps {
 
 export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
   purchase,
+  userName,
   deadlines,
   attachments,
   handovers,
@@ -57,9 +60,7 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
   onDeleted,
   onChanged,
 }) => {
-  const [subView, setSubView] = useState<'overview' | 'handover' | 'escalation' | 'resale'>(
-    initialSubView,
-  );
+  const [subView, setSubView] = useState<ItemHubSubView>(initialSubView);
   const [servicingDeadline, setServicingDeadline] = useState<Deadline | null>(null);
   const [serviceProvider, setServiceProvider] = useState('');
   const [serviceCostRupees, setServiceCostRupees] = useState('');
@@ -70,7 +71,7 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
     setSubView(initialSubView);
   }, [initialSubView]);
 
-  const navigateSubView = (next: 'overview' | 'handover' | 'escalation' | 'resale') => {
+  const navigateSubView = (next: ItemHubSubView) => {
     setSubView(next);
     onSubViewChange?.(next);
   };
@@ -78,38 +79,25 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
   const brandSupport = findBrandInCatalog(purchase.brandId || purchase.brandName);
   const preset = CATEGORY_PRESETS[purchase.category] ?? CATEGORY_PRESETS.other;
   const hasInstallationReport = attachments.some((a) => a.kind === 'installation_report');
-  const latestHandover = handovers[0];
   const invoiceImage = attachments.find(
     (a) => a.kind === 'invoice' && a.mimeType.startsWith('image/'),
   );
   const today = todayIstDateString();
 
-  if (subView === 'handover') {
+  if (subView === 'edit') {
     return (
       <div className="view-enter">
-        <HandoverShieldModal
-          purchaseId={purchase.id}
-          productLabel={`${purchase.brandName} ${purchase.productName}`}
-          existingHandover={latestHandover}
+        <CaptureVerifyScreen
+          userName={userName}
+          editingPurchase={purchase}
+          existingAttachments={attachments}
+          existingDeadlines={deadlines}
           onClose={() => navigateSubView('overview')}
           onSaved={async () => {
+            setStatusMessage('Bill details updated.');
             navigateSubView('overview');
             await onChanged?.();
           }}
-        />
-      </div>
-    );
-  }
-
-  if (subView === 'escalation') {
-    return (
-      <div className="view-enter">
-        <EscalationWizard
-          purchase={purchase}
-          handover={latestHandover}
-          brandSupport={brandSupport}
-          attachments={attachments}
-          onClose={() => navigateSubView('overview')}
         />
       </div>
     );
@@ -134,7 +122,10 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
     const f = files?.[0];
     if (!f) return;
     try {
-      const prep = await prepareFileForVault(f);
+      const prep = await prepareFileForVault(f, {
+        userName,
+        existingNames: attachments.map((a) => a.fileName || ''),
+      });
       await db.attachments.put({
         id: createUuid(),
         purchaseId: purchase.id,
@@ -240,28 +231,40 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
         backLabel="Back to vault"
         onBack={onBack}
         rightSlot={
-          <button
-            type="button"
-            className="glass icon-circle glass-interactive"
-            aria-label="Delete purchase"
-            onClick={handleDeletePurchase}
-          >
-            <Trash2 size={18} color="#be123c" />
-          </button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="glass icon-circle glass-interactive"
+              aria-label="Edit purchase"
+              title="Edit bill"
+              onClick={() => navigateSubView('edit')}
+            >
+              <Pencil size={18} />
+            </button>
+            <button
+              type="button"
+              className="glass icon-circle glass-interactive"
+              aria-label="Delete purchase"
+              title="Delete purchase"
+              onClick={handleDeletePurchase}
+            >
+              <Trash2 size={18} color="#be123c" />
+            </button>
+          </div>
         }
       />
 
       {statusMessage && <div className="toast-banner">{statusMessage}</div>}
 
-      {/* Lifecycle Timeline Glass Card (Item.dc.html) */}
+      {/* Purchase & Expiry Summary Glass Card */}
       <GlassCard>
-        <div className="row-between">
+        <div className="row-between" style={{ flexWrap: 'wrap' }}>
           <StatusTag
             tone={
               purchase.pakkaBillStatus === 'verified'
                 ? 'mint'
                 : purchase.pakkaBillStatus === 'kacha_warning'
-                  ? 'coral'
+                  ? 'lavender'
                   : purchase.pakkaBillStatus === 'exempt'
                     ? 'lavender'
                     : 'amber'
@@ -270,112 +273,58 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
             {purchase.pakkaBillStatus === 'verified'
               ? 'Pakka Bill verified'
               : purchase.pakkaBillStatus === 'kacha_warning'
-                ? 'Possible kacha bill'
+                ? 'Note: Possible kacha bill'
                 : purchase.pakkaBillStatus.replace(/_/g, ' ')}
           </StatusTag>
-          <span className="muted" style={{ fontWeight: 600 }}>
+          <span className="muted text-truncate" style={{ fontWeight: 600, maxWidth: '100%' }}>
             {purchase.storeName} · {formatInrFromPaise(purchase.amountMinor)}
           </span>
         </div>
 
-        {/* 4-Node Timeline */}
-        <div style={{ display: 'flex', alignItems: 'flex-start', marginTop: 16, position: 'relative' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 10,
+            marginTop: 14,
+          }}
+        >
           <div
             style={{
-              position: 'absolute',
-              left: 24,
-              right: 24,
-              top: 9,
-              height: 4,
-              borderRadius: 2,
-              background: 'rgba(22, 19, 31, 0.14)',
+              background: 'rgba(255, 255, 255, 0.72)',
+              borderRadius: 16,
+              padding: '10px 12px',
             }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              left: 24,
-              width: purchase.mfgDate ? '34%' : '18%',
-              top: 9,
-              height: 4,
-              borderRadius: 2,
-              background: 'var(--ink-primary)',
-            }}
-          />
-
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative' }}>
-            <span
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: 11,
-                background: '#fff',
-                border: '3px solid var(--ink-primary)',
-              }}
-            />
-            <span className="lab" style={{ textAlign: 'center', fontSize: 11 }}>
-              Made
-              <br />
-              {purchase.mfgDate || '—'}
-            </span>
-          </div>
-
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative' }}>
-            <span
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: 11,
-                background: 'var(--lime)',
-                border: '3px solid var(--ink-primary)',
-              }}
-            />
-            <span className="lab" style={{ textAlign: 'center', fontSize: 11, color: 'var(--ink-primary)' }}>
+          >
+            <div className="lab" style={{ fontSize: 11 }}>
               Bought
-              <br />
+            </div>
+            <div className="h" style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
               {formatDisplayDate(purchase.purchaseDate)}
-            </span>
+            </div>
           </div>
 
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative' }}>
-            <span
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: 11,
-                background: '#fff',
-                border: '3px solid rgba(22, 19, 31, 0.35)',
-              }}
-            />
-            <span className="lab" style={{ textAlign: 'center', fontSize: 11 }}>
-              Ends
-              <br />
+          <div
+            style={{
+              background: 'rgba(255, 255, 255, 0.72)',
+              borderRadius: 16,
+              padding: '10px 12px',
+            }}
+          >
+            <div className="lab" style={{ fontSize: 11 }}>
+              Expires
+            </div>
+            <div className="h" style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
               {primaryUnitDeadline ? formatDisplayDate(primaryUnitDeadline.dueDate) : '—'}
-            </span>
-          </div>
-
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative' }}>
-            <span
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: 11,
-                background: '#fff',
-                border: '3px dashed rgba(22, 19, 31, 0.35)',
-              }}
-            />
-            <span className="lab" style={{ textAlign: 'center', fontSize: 11 }}>
-              End of life
-              <br />
-              {purchase.expectedEndOfLife ? `~${purchase.expectedEndOfLife.slice(0, 4)}` : '—'}
-            </span>
+            </div>
           </div>
         </div>
 
-        <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
-          Warranty runs from the tax invoice date, not the made date.
-          {purchase.bisRegistrationNumber ? ` • BIS: ${purchase.bisRegistrationNumber}` : ''}
-        </div>
+        {purchase.bisRegistrationNumber && (
+          <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
+            Reg No: {purchase.bisRegistrationNumber}
+          </div>
+        )}
       </GlassCard>
 
       {/* Split Warranties & Progress Bars (Item.dc.html) */}
@@ -387,10 +336,12 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
               ? 100
               : Math.max(8, Math.min(92, Math.round(100 - (u.daysRemaining / 365) * 60)));
           return (
-            <div key={d.id}>
-              <div className="row-between" style={{ fontSize: 14, fontWeight: 700 }}>
-                <span>{d.componentLabel}</span>
-                <span style={{ color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 13 }}>
+            <div key={d.id} style={{ minWidth: 0 }}>
+              <div className="row-between" style={{ fontSize: 14, fontWeight: 700, minWidth: 0 }}>
+                <span className="text-truncate" style={{ flex: 1 }}>
+                  {d.componentLabel}
+                </span>
+                <span style={{ color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 13, flex: 'none' }}>
                   {u.tier === 'expired'
                     ? 'Expired'
                     : d.status === 'completed'
@@ -563,19 +514,19 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
 
         <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
           Never Google service numbers. Check the technician ID and the official SMS job code before
-          any repair.
+          any service visit.
         </div>
       </GlassCard>
 
-      {/* Primary Action Pair (Item.dc.html) + Claim & Escalation Pills */}
+      {/* Primary Action Pair + Claim Kit PDF */}
       <div style={{ display: 'flex', gap: 10 }}>
         <button
           type="button"
           className="cta-primary"
           style={{ flex: 1.3 }}
-          onClick={() => navigateSubView('handover')}
+          onClick={() => navigateSubView('edit')}
         >
-          Going for repair?
+          <Pencil size={16} /> Edit bill
         </button>
         <button
           type="button"
@@ -587,31 +538,20 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
         </button>
       </div>
 
-      <div className="row-wrap">
-        <button
-          type="button"
-          className="pill-btn"
-          style={{ flex: 1 }}
-          disabled={generatingClaim}
-          onClick={handleGenerateClaimKit}
-        >
-          <FileDown size={14} /> {generatingClaim ? 'Building...' : '1-Tap Claim Kit PDF'}
-        </button>
-        <button
-          type="button"
-          className="pill-btn"
-          style={{ flex: 1 }}
-          onClick={() => navigateSubView('escalation')}
-        >
-          <Scale size={14} /> 1-Tap Escalation Kit
-        </button>
-      </div>
+      <button
+        type="button"
+        className="pill-btn"
+        style={{ width: '100%' }}
+        disabled={generatingClaim}
+        onClick={handleGenerateClaimKit}
+      >
+        <FileDown size={14} /> {generatingClaim ? 'Building...' : '1-Tap Claim Kit PDF'}
+      </button>
 
       {/* Stored Proof Summary */}
       <GlassCard style={{ padding: '12px 16px' }}>
         <div className="lab">
-          Stored proof ({attachments.length} files · {serviceLogs.length} services logged
-          {latestHandover ? ` · ${latestHandover.status.replace(/_/g, ' ')}` : ''})
+          Stored proof ({attachments.length} files · {serviceLogs.length} services logged)
         </div>
       </GlassCard>
     </div>

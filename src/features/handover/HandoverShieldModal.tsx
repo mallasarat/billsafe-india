@@ -262,9 +262,9 @@ export const HandoverShieldModal: React.FC<HandoverShieldModalProps> = ({
               <option value="in_repair">In Repair</option>
               <option value="resolved">Resolved</option>
               <option value="claim_rejected">Claim Rejected</option>
-              <option value="escalated_nodal">Escalated to Nodal Officer</option>
-              <option value="escalated_nch">Escalated to NCH (1915)</option>
-              <option value="escalated_ejagriti">Filed on e-Jagriti</option>
+              <option value="escalated_nodal">Escalated to Brand Head Office</option>
+              <option value="escalated_nch">Formal Written Escalation</option>
+              <option value="escalated_ejagriti">Dispute Under Review</option>
             </select>
           </div>
         </div>
@@ -332,7 +332,7 @@ export const HandoverShieldModal: React.FC<HandoverShieldModalProps> = ({
               />
             </div>
             <div className="field">
-              <label htmlFor="nch-docket">NCH 1915 docket</label>
+              <label htmlFor="nch-docket">Escalation reference #</label>
               <input
                 id="nch-docket"
                 placeholder="Docket #"

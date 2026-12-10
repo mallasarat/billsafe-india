@@ -27,6 +27,7 @@ import { prepareFileForVault } from '../capture/imageCompression';
 import { HandoverShieldModal } from '../handover/HandoverShieldModal';
 import { EscalationWizard } from '../claims/EscalationWizard';
 import { ResalePassportModal } from '../resale/ResalePassportModal';
+import { backgroundDeletePurchaseFromSupabase } from '../supabase/supabaseSync';
 import { BackHeader, GlassCard, StatusTag } from '../../components';
 
 interface ItemHubScreenProps {
@@ -36,6 +37,7 @@ interface ItemHubScreenProps {
   handovers: RepairHandover[];
   serviceLogs: ServiceLog[];
   initialSubView?: 'overview' | 'handover' | 'escalation' | 'resale';
+  enableCloudVaultSync?: boolean;
   onSubViewChange?: (subView: 'overview' | 'handover' | 'escalation' | 'resale') => void;
   onBack: () => void;
   onDeleted: () => void;
@@ -49,6 +51,7 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
   handovers,
   serviceLogs,
   initialSubView = 'overview',
+  enableCloudVaultSync = true,
   onSubViewChange,
   onBack,
   onDeleted,
@@ -199,6 +202,10 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
     if (!window.confirm(`Delete "${purchase.productName}" and its attachments from this device?`)) {
       return;
     }
+    const deadlineIds = deadlines.map((d) => d.id);
+    const handoverIds = handovers.map((h) => h.id);
+    const serviceLogIds = serviceLogs.map((s) => s.id);
+    const attachmentIds = attachments.map((a) => a.id);
     await db.transaction(
       'rw',
       [db.purchases, db.attachments, db.deadlines, db.handovers, db.serviceLogs],
@@ -210,6 +217,15 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
         await db.serviceLogs.where('purchaseId').equals(purchase.id).delete();
       },
     );
+    if (enableCloudVaultSync) {
+      backgroundDeletePurchaseFromSupabase(
+        purchase.id,
+        deadlineIds,
+        handoverIds,
+        serviceLogIds,
+        attachmentIds,
+      );
+    }
     onDeleted();
   };
 

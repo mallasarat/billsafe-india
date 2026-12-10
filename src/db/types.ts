@@ -160,6 +160,8 @@ export interface ReminderBackupState {
   driveFileId?: string;
   driveRevision?: string;
   lastDriveSyncAt?: string;
+  supabaseUserId?: string;
+  supabaseLastSyncAt?: string;
   forwardingEmail: string;
   onboardingCompleted: boolean;
   whatsappSyncToken?: string;

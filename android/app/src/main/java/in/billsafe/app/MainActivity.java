@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.MutableContextWrapper;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -14,10 +15,26 @@ import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.content.IntentCompat;
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.ClearCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -34,6 +51,7 @@ public class MainActivity extends BridgeActivity {
     private boolean isPageLoaded = false;
     private String pendingShareJs = null;
     private byte[] pendingExportBytes = null;
+    private CredentialManager credentialManager = null;
 
     private final ActivityResultLauncher<Intent> saveDocumentLauncher =
         registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -81,6 +99,7 @@ public class MainActivity extends BridgeActivity {
         });
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        credentialManager = CredentialManager.create(this);
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new BillSafeNativeBridge(), "BillSafeNative");
         }
@@ -174,6 +193,128 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public boolean signInWithGoogle(String serverClientId) {
+            if (serverClientId == null || serverClientId.trim().isEmpty()) {
+                dispatchGoogleSignInResult(null, "Google Web Client ID is not configured.");
+                return false;
+            }
+            String trimmedClientId = serverClientId.trim();
+            runOnUiThread(() -> launchGoogleCredentialRequest(trimmedClientId, true));
+            return true;
+        }
+
+        @JavascriptInterface
+        public void signOutGoogle() {
+            if (credentialManager == null) return;
+            runOnUiThread(() ->
+                credentialManager.clearCredentialStateAsync(
+                    new ClearCredentialStateRequest(),
+                    null,
+                    ContextCompat.getMainExecutor(MainActivity.this),
+                    new CredentialManagerCallback<>() {
+                        @Override
+                        public void onResult(Void result) {
+                            // Credential state cleared cleanly
+                        }
+
+                        @Override
+                        public void onError(@NonNull ClearCredentialException e) {
+                            // Ignore non-fatal clear state failures
+                        }
+                    }
+                )
+            );
+        }
+    }
+
+    private void launchGoogleCredentialRequest(String serverClientId, boolean authorizedOnlyFirst) {
+        if (credentialManager == null) {
+            credentialManager = CredentialManager.create(this);
+        }
+        GetCredentialRequest.Builder requestBuilder = new GetCredentialRequest.Builder();
+        if (authorizedOnlyFirst) {
+            GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setAutoSelectEnabled(true)
+                .setServerClientId(serverClientId)
+                .build();
+            requestBuilder.addCredentialOption(googleIdOption);
+        } else {
+            GetSignInWithGoogleOption signInWithGoogleOption =
+                new GetSignInWithGoogleOption.Builder(serverClientId).build();
+            requestBuilder.addCredentialOption(signInWithGoogleOption);
+        }
+
+        credentialManager.getCredentialAsync(
+            new MutableContextWrapper(this),
+            requestBuilder.build(),
+            null,
+            ContextCompat.getMainExecutor(this),
+            new CredentialManagerCallback<>() {
+                @Override
+                public void onResult(GetCredentialResponse result) {
+                    Credential credential = result.getCredential();
+                    if (
+                        credential instanceof CustomCredential &&
+                        GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())
+                    ) {
+                        try {
+                            GoogleIdTokenCredential googleIdTokenCredential =
+                                GoogleIdTokenCredential.createFrom(credential.getData());
+                            dispatchGoogleSignInResult(googleIdTokenCredential.getIdToken(), null);
+                        } catch (Exception ex) {
+                            dispatchGoogleSignInResult(null, "Failed to parse Google ID token.");
+                        }
+                    } else {
+                        dispatchGoogleSignInResult(null, "Unexpected credential type returned.");
+                    }
+                }
+
+                @Override
+                public void onError(@NonNull GetCredentialException e) {
+                    if (authorizedOnlyFirst && e instanceof NoCredentialException) {
+                        launchGoogleCredentialRequest(serverClientId, false);
+                        return;
+                    }
+                    if (e instanceof GetCredentialCancellationException) {
+                        dispatchGoogleSignInResult(null, "Google Sign-In was cancelled.");
+                        return;
+                    }
+                    String msg = e.getMessage();
+                    dispatchGoogleSignInResult(
+                        null,
+                        (msg != null && !msg.trim().isEmpty()) ? msg : "Google Sign-In failed on device."
+                    );
+                }
+            }
+        );
+    }
+
+    private void dispatchGoogleSignInResult(String idToken, String errorMessage) {
+        if (getBridge() == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            if (idToken != null && !idToken.isEmpty()) {
+                payload.put("idToken", idToken);
+            }
+            if (errorMessage != null && !errorMessage.isEmpty()) {
+                payload.put("error", errorMessage);
+            }
+            String serialized = JSONObject.quote(payload.toString());
+            String js =
+                "(function(){var d=JSON.parse(" +
+                serialized +
+                ");window.dispatchEvent(new CustomEvent('billsafeGoogleSignInResult',{detail:d}));})();";
+            runOnUiThread(() -> {
+                if (getBridge() != null) {
+                    getBridge().eval(js, null);
+                }
+            });
+        } catch (Exception ignored) {
+            // Avoid crashing if JSON serialization or bridge eval fails
         }
     }
 

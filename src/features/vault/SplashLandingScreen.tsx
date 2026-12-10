@@ -1,41 +1,41 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, RotateCcw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
 import { BillSafeLogo } from '../../components';
 
 interface SplashLandingScreenProps {
-  onContinue: () => void;
+  onComplete: () => void;
+  autoAdvanceMs?: number;
 }
 
-export const SplashLandingScreen: React.FC<SplashLandingScreenProps> = ({ onContinue }) => {
-  const [playKey, setPlayKey] = useState(0);
+export const SplashLandingScreen: React.FC<SplashLandingScreenProps> = ({
+  onComplete,
+  autoAdvanceMs = 3600,
+}) => {
   const [exiting, setExiting] = useState(false);
-  const exitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    return () => {
-      if (exitTimerRef.current !== null) {
-        window.clearTimeout(exitTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleReplay = () => {
-    if (exiting) return;
-    setPlayKey((k) => k + 1);
-  };
-
-  const handleContinue = () => {
-    if (exiting) return;
-    setExiting(true);
     const reduced =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const delayMs = reduced ? 20 : 380;
-    exitTimerRef.current = window.setTimeout(() => {
-      onContinue();
-    }, delayMs);
-  };
+
+    const holdMs = reduced ? Math.min(autoAdvanceMs, 150) : autoAdvanceMs;
+    const exitDurationMs = reduced ? 20 : 360;
+
+    let doneTimer: number | null = null;
+    const holdTimer = window.setTimeout(() => {
+      setExiting(true);
+      doneTimer = window.setTimeout(() => {
+        onComplete();
+      }, exitDurationMs);
+    }, holdMs);
+
+    return () => {
+      window.clearTimeout(holdTimer);
+      if (doneTimer !== null) {
+        window.clearTimeout(doneTimer);
+      }
+    };
+  }, [autoAdvanceMs, onComplete]);
 
   return (
     <div
@@ -43,10 +43,7 @@ export const SplashLandingScreen: React.FC<SplashLandingScreenProps> = ({ onCont
       role="region"
       aria-label="BillSafe welcome screen"
     >
-      <div
-        key={playKey}
-        className={`splash-stage ${exiting ? 'splash-stage-exit' : ''}`}
-      >
+      <div className={`splash-stage ${exiting ? 'splash-stage-exit' : ''}`}>
         <div
           style={{
             position: 'relative',
@@ -109,28 +106,6 @@ export const SplashLandingScreen: React.FC<SplashLandingScreenProps> = ({ onCont
             Receipt &amp; deadline protection
           </div>
         </div>
-      </div>
-
-      <div className={`splash-actions ${exiting ? 'splash-actions-exit' : ''}`}>
-        <button
-          type="button"
-          className="splash-continue-btn"
-          onClick={handleContinue}
-          disabled={exiting}
-        >
-          <span>Continue</span>
-          <ArrowRight size={17} strokeWidth={2.4} />
-        </button>
-        <button
-          type="button"
-          className="splash-replay-btn"
-          onClick={handleReplay}
-          disabled={exiting}
-          aria-label="Replay landing animation"
-        >
-          <RotateCcw size={14} />
-          <span>Replay</span>
-        </button>
       </div>
     </div>
   );

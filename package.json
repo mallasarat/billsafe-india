@@ -26,6 +26,7 @@
   "dependencies": {
     "@capacitor/android": "^9.0.0",
     "@capacitor/core": "^9.0.0",
+    "@supabase/supabase-js": "^2.120.0",
     "dexie": "^4.4.7",
     "fflate": "^0.8.3",
     "lucide-react": "^1.86.0",

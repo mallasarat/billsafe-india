@@ -203,17 +203,41 @@ export const SEEDED_BRAND_CATALOG: BrandSupport[] = [
   },
 ];
 
+let remoteCatalogOverrides: BrandSupport[] = [];
+
+export function getActiveBrandCatalog(): BrandSupport[] {
+  if (remoteCatalogOverrides.length === 0) return SEEDED_BRAND_CATALOG;
+  const merged = new Map<string, BrandSupport>();
+  for (const item of SEEDED_BRAND_CATALOG) {
+    merged.set(item.brandId, item);
+  }
+  for (const override of remoteCatalogOverrides) {
+    merged.set(override.brandId, override);
+  }
+  return Array.from(merged.values());
+}
+
+export async function applyRemoteBrandCatalogOverrides(entries: BrandSupport[]): Promise<void> {
+  remoteCatalogOverrides = entries;
+  if (entries.length > 0) {
+    await db.brandSupport.bulkPut(entries);
+  }
+}
+
 export async function ensureBrandCatalogSeeded(): Promise<void> {
   const count = await db.brandSupport.count();
   if (count === 0) {
     await db.brandSupport.bulkPut(SEEDED_BRAND_CATALOG);
+  }
+  if (remoteCatalogOverrides.length > 0) {
+    await db.brandSupport.bulkPut(remoteCatalogOverrides);
   }
 }
 
 export function findBrandInCatalog(brandInput: string): BrandSupport | undefined {
   const normalized = brandInput.trim().toLowerCase();
   if (!normalized) return undefined;
-  return SEEDED_BRAND_CATALOG.find(
+  return getActiveBrandCatalog().find(
     (b) =>
       b.brandId === normalized ||
       b.displayName.toLowerCase() === normalized ||

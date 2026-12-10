@@ -8,12 +8,12 @@ import {
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
-import type { Deadline, PurchaseRecord, ReminderBackupState, RepairHandover } from '../../db/types';
+import type { Deadline, PurchaseRecord, RepairHandover } from '../../db/types';
 import { formatDisplayDate, todayIstDateString } from '../../lib/date';
 import { formatInrFromPaise } from '../../lib/inr';
 import { getDeadlineUrgency } from '../deadlines/engine';
 import { buildDeadlinesIcs } from '../reminders/icsExporter';
-import { copyTextToClipboard, triggerBlobDownload } from '../../lib/download';
+import { triggerBlobDownload } from '../../lib/download';
 import { BillSafeLogo, GlassCard, StatusTag } from '../../components';
 import { t } from '../../i18n';
 
@@ -21,28 +21,25 @@ interface DashboardScreenProps {
   purchases: PurchaseRecord[];
   deadlines: Deadline[];
   handovers: RepairHandover[];
-  backupState: ReminderBackupState;
   isOnline: boolean;
+  noticeBannerText?: string;
   onAddBill: () => void;
   onSelectItem: (purchaseId: string) => void;
   onOpenVaultFilter: (filter: 'all' | 'kacha' | 'expiring' | 'repair') => void;
   onOpenSettings: () => void;
-  onOpenSplash?: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   purchases,
   deadlines,
   handovers,
-  backupState,
   isOnline,
+  noticeBannerText,
   onAddBill,
   onSelectItem,
   onOpenVaultFilter,
   onOpenSettings,
-  onOpenSplash,
 }) => {
-  const [copiedEmail, setCopiedEmail] = useState(false);
   const today = todayIstDateString();
 
   const totalProtectedPaise = purchases.reduce((sum, p) => sum + (p.amountMinor || 0), 0);
@@ -81,14 +78,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     .sort((a, b) => a.urgency.daysRemaining - b.urgency.daysRemaining)
     .slice(0, 3);
 
-  const handleCopyEmail = async () => {
-    const ok = await copyTextToClipboard(backupState.forwardingEmail);
-    setCopiedEmail(ok);
-    if (ok) {
-      setTimeout(() => setCopiedEmail(false), 1800);
-    }
-  };
-
   const handleExportIcs = () => {
     const ics = buildDeadlinesIcs(deadlines, purchaseMap);
     triggerBlobDownload(ics, 'billsafe-india-deadlines.ics', 'text/calendar');
@@ -99,21 +88,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {/* Top Header (Dashboard.dc.html) */}
       <div className="row-between">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button
-            type="button"
-            onClick={onOpenSplash}
-            aria-label="Replay BillSafe intro"
-            style={{
-              border: 'none',
-              background: 'transparent',
-              padding: 0,
-              cursor: onOpenSplash ? 'pointer' : 'default',
-              display: 'inline-flex',
-              alignItems: 'center',
-            }}
-          >
-            <BillSafeLogo size={42} />
-          </button>
+          <BillSafeLogo size={42} />
           <div>
             <div className="lab" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span>Shield Hub</span>
@@ -147,6 +122,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </button>
         </div>
       </div>
+
+      {noticeBannerText && noticeBannerText.trim().length > 0 && (
+        <GlassCard style={{ background: 'rgba(139, 92, 246, 0.12)' }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{noticeBannerText}</div>
+        </GlassCard>
+      )}
 
       {/* Hero Glass Card */}
       <GlassCard variant="hero">
@@ -374,34 +355,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             ))}
           </>
         )}
-      </GlassCard>
-
-      {/* Private Forward-to-Email Inbox */}
-      <GlassCard style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="lab">Your private forward-to inbox</div>
-          <div
-            className="mono"
-            style={{
-              fontWeight: 700,
-              fontSize: 14,
-              marginTop: 2,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {backupState.forwardingEmail}
-          </div>
-        </div>
-        <button
-          type="button"
-          className="pill-btn pill-btn-dark"
-          aria-label="Copy forwarding email"
-          onClick={handleCopyEmail}
-        >
-          {copiedEmail ? 'Copied!' : 'Copy'}
-        </button>
       </GlassCard>
     </div>
   );

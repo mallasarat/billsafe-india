@@ -8,7 +8,10 @@ import type {
   RepairHandover,
   ServiceLog,
 } from '../db/types';
-import { ensureBrandCatalogSeeded } from '../features/claims/brandCatalog';
+import {
+  applyRemoteBrandCatalogOverrides,
+  ensureBrandCatalogSeeded,
+} from '../features/claims/brandCatalog';
 import { consumeWebShareTargetPayload } from '../features/capture/imageCompression';
 import { OnboardingWizard } from '../features/vault/OnboardingWizard';
 import { SplashLandingScreen } from '../features/vault/SplashLandingScreen';
@@ -17,6 +20,17 @@ import { VaultListScreen, type VaultFilter } from '../features/vault/VaultListSc
 import { CaptureVerifyScreen } from '../features/capture/CaptureVerifyScreen';
 import { ItemHubScreen } from '../features/vault/ItemHubScreen';
 import { SettingsBackupScreen } from '../features/backup/SettingsBackupScreen';
+import { subscribeSupabaseAuth } from '../features/supabase/supabaseAuth';
+import {
+  backgroundSyncPurchaseToSupabase,
+  restoreVaultFromSupabase,
+  subscribeToCloudVaultChanges,
+} from '../features/supabase/supabaseSync';
+import {
+  DEFAULT_APP_CONFIG,
+  refreshSupabaseAppConfig,
+  type BillSafeAppConfig,
+} from '../features/supabase/supabaseConfig';
 import { BottomNav, GlassBackdrop, GlassCard, StatusTag, type NavTabId } from '../components';
 
 type ActiveTab = 'shield' | 'vault' | 'capture' | 'claims' | 'settings';
@@ -48,7 +62,11 @@ function filesFromNativePayload(payload: NativeSharedPayload): File[] {
   return out;
 }
 
-export const App: React.FC = () => {
+interface AppProps {
+  landingDurationMs?: number;
+}
+
+export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
   const [tab, setTab] = useState<ActiveTab>('shield');
   const [vaultFilter, setVaultFilter] = useState<VaultFilter>('all');
   const [selectedPurchaseId, setSelectedPurchaseId] = useState<string | null>(null);
@@ -73,6 +91,10 @@ export const App: React.FC = () => {
 
   const [sharedFiles, setSharedFiles] = useState<File[] | undefined>(undefined);
   const [sharedNote, setSharedNote] = useState<string | undefined>(undefined);
+  const [supabaseUid, setSupabaseUid] = useState<string | null>(null);
+  const [supabaseConfigVersion, setSupabaseConfigVersion] = useState(0);
+  const [appConfig, setAppConfig] = useState<BillSafeAppConfig>(DEFAULT_APP_CONFIG);
+  const autoRestoredUidRef = React.useRef<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -147,14 +169,88 @@ export const App: React.FC = () => {
     const onNativeShare = (ev: Event) => {
       applyNativeShare((ev as CustomEvent<NativeSharedPayload>).detail);
     };
+    const onConfigChanged = () => {
+      setSupabaseConfigVersion((v) => v + 1);
+    };
     window.addEventListener('billsafeShareReceived', onNativeShare);
+    window.addEventListener('billsafeSupabaseConfigChanged', onConfigChanged);
 
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('billsafeShareReceived', onNativeShare);
+      window.removeEventListener('billsafeSupabaseConfigChanged', onConfigChanged);
     };
   }, [loadAll]);
+
+  useEffect(() => {
+    return subscribeSupabaseAuth((user) => {
+      const nextUid = user?.uid ?? null;
+      if (!nextUid) {
+        autoRestoredUidRef.current = null;
+      }
+      setSupabaseUid(nextUid);
+    });
+  }, [supabaseConfigVersion]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void refreshSupabaseAppConfig().then(async (cfg) => {
+      if (cancelled) return;
+      setAppConfig(cfg);
+      if (cfg.brandCatalogOverrides.length > 0) {
+        await applyRemoteBrandCatalogOverrides(cfg.brandCatalogOverrides);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseConfigVersion]);
+
+  useEffect(() => {
+    if (!supabaseUid || initialLoading || !appConfig.enableCloudVaultSync) return;
+    if (purchases.length > 0 || autoRestoredUidRef.current === supabaseUid) return;
+    autoRestoredUidRef.current = supabaseUid;
+    void restoreVaultFromSupabase(supabaseUid, {
+      includeAttachments: appConfig.enableStorageAttachmentSync,
+    })
+      .then((res) => {
+        if (
+          res.purchasesRestored > 0 ||
+          res.deadlinesRestored > 0 ||
+          res.handoversRestored > 0 ||
+          res.serviceLogsRestored > 0
+        ) {
+          return loadAll();
+        }
+        return undefined;
+      })
+      .catch(() => {
+        // Non-fatal on offline start
+      });
+  }, [
+    supabaseUid,
+    initialLoading,
+    purchases.length,
+    appConfig.enableCloudVaultSync,
+    appConfig.enableStorageAttachmentSync,
+    loadAll,
+  ]);
+
+  useEffect(() => {
+    if (!supabaseUid || !appConfig.enableCloudVaultSync || !appConfig.enableRealtimeCloudSync) {
+      return undefined;
+    }
+    return subscribeToCloudVaultChanges(supabaseUid, () => {
+      void loadAll();
+    });
+  }, [
+    supabaseUid,
+    supabaseConfigVersion,
+    appConfig.enableCloudVaultSync,
+    appConfig.enableRealtimeCloudSync,
+    loadAll,
+  ]);
 
   const selectedPurchase = selectedPurchaseId
     ? purchases.find((p) => p.id === selectedPurchaseId)
@@ -219,7 +315,10 @@ export const App: React.FC = () => {
   if (showLanding) {
     return (
       <div className="app-frame">
-        <SplashLandingScreen onContinue={() => setShowLanding(false)} />
+        <SplashLandingScreen
+          autoAdvanceMs={landingDurationMs}
+          onComplete={() => setShowLanding(false)}
+        />
       </div>
     );
   }
@@ -261,8 +360,16 @@ export const App: React.FC = () => {
               handovers={handovers.filter((h) => h.purchaseId === selectedPurchase.id)}
               serviceLogs={serviceLogs.filter((s) => s.purchaseId === selectedPurchase.id)}
               initialSubView={itemInitialSubView}
+              enableCloudVaultSync={appConfig.enableCloudVaultSync}
               onSubViewChange={setItemInitialSubView}
-              onChanged={loadAll}
+              onChanged={async () => {
+                if (appConfig.enableCloudVaultSync) {
+                  backgroundSyncPurchaseToSupabase(selectedPurchase.id, {
+                    includeAttachments: appConfig.enableStorageAttachmentSync,
+                  });
+                }
+                await loadAll();
+              }}
               onBack={async () => {
                 setSelectedPurchaseId(null);
                 setItemInitialSubView('overview');
@@ -279,8 +386,8 @@ export const App: React.FC = () => {
               purchases={purchases}
               deadlines={deadlines}
               handovers={handovers}
-              backupState={backupState}
               isOnline={isOnline}
+              noticeBannerText={appConfig.appNoticeBannerText}
               onAddBill={() => setTab('capture')}
               onSelectItem={(id) => openItem(id, 'overview')}
               onOpenVaultFilter={(filter) => {
@@ -288,7 +395,6 @@ export const App: React.FC = () => {
                 setTab('vault');
               }}
               onOpenSettings={() => setTab('settings')}
-              onOpenSplash={() => setShowLanding(true)}
             />
           ) : tab === 'vault' ? (
             <VaultListScreen
@@ -309,6 +415,11 @@ export const App: React.FC = () => {
               }}
               onClose={() => setTab('shield')}
               onSaved={async (purchaseId) => {
+                if (appConfig.enableCloudVaultSync) {
+                  backgroundSyncPurchaseToSupabase(purchaseId, {
+                    includeAttachments: appConfig.enableStorageAttachmentSync,
+                  });
+                }
                 await loadAll();
                 openItem(purchaseId, 'overview');
                 setTab('vault');
@@ -365,6 +476,8 @@ export const App: React.FC = () => {
           ) : (
             <SettingsBackupScreen
               backupState={backupState}
+              enableCloudVaultSync={appConfig.enableCloudVaultSync}
+              enableStorageAttachmentSync={appConfig.enableStorageAttachmentSync}
               onStateChanged={loadAll}
               onBack={() => setTab('shield')}
             />

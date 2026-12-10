@@ -10,14 +10,14 @@ describe('BillSafe India Mobile App Shell', () => {
     await wipeAllLocalData(db);
   });
 
-  it('renders animated BillSafe landing splash and continues into 5-minute Home Vault Setup offline', async () => {
-    render(<App />);
+  it('renders animated BillSafe landing splash without Continue/Replay buttons and auto-transitions to Home Vault Setup', async () => {
+    render(<App landingDurationMs={30} />);
 
     expect(await screen.findByText(/Receipt & deadline protection/i)).toBeTruthy();
-    const continueBtn = await screen.findByRole('button', { name: /Continue/i });
-    fireEvent.click(continueBtn);
+    expect(screen.queryByRole('button', { name: /Continue/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Replay/i })).toBeNull();
 
-    const cta = await screen.findByRole('button', { name: /Protect 3\+ Items Now/i });
+    const cta = await screen.findByRole('button', { name: /Protect 3\+ Items Now/i }, { timeout: 3000 });
     expect(cta).toBeTruthy();
 
     fireEvent.click(cta);
@@ -45,14 +45,10 @@ describe('BillSafe India Mobile App Shell', () => {
     };
 
     try {
-      render(<App />);
+      render(<App landingDurationMs={10} />);
 
-      // Continue past landing splash
-      const continueBtn = await screen.findByRole('button', { name: /Continue/i });
-      fireEvent.click(continueBtn);
-
-      // Skip onboarding
-      const skipBtn = await screen.findByRole('button', { name: /Go to Shield Dashboard/i });
+      // Skip onboarding after landing auto-transitions
+      const skipBtn = await screen.findByRole('button', { name: /Go to Shield Dashboard/i }, { timeout: 3000 });
       fireEvent.click(skipBtn);
 
       // Open Scan / Add Bill

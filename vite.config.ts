@@ -59,4 +59,22 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/pdf-lib')) return 'vendor-pdf';
+          if (id.includes('node_modules/tesseract.js')) return 'vendor-ocr';
+          if (id.includes('node_modules/@supabase')) return 'vendor-supabase';
+          if (id.includes('node_modules/dexie') || id.includes('node_modules/fflate')) {
+            return 'vendor-storage';
+          }
+          if (id.includes('node_modules/react') || id.includes('node_modules/lucide-react')) {
+            return 'vendor-react';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
 });

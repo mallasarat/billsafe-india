@@ -764,7 +764,7 @@ h3,
   gap: 8px;
 }
 
-/* SplashLime Landing Page & Continue Animation */
+/* SplashLime Landing Page & Auto-Exit Animation */
 .splash-landing {
   position: relative;
   min-height: 100dvh;
@@ -774,7 +774,7 @@ h3,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: calc(28px + var(--safe-top)) 24px calc(112px + var(--safe-bottom));
+  padding: calc(28px + var(--safe-top)) 24px calc(28px + var(--safe-bottom));
   overflow: hidden;
   transition: opacity 0.36s var(--ease-spring), transform 0.38s var(--ease-spring);
 }
@@ -797,71 +797,6 @@ h3,
 .splash-stage-exit {
   transform: translateY(-18px) scale(1.04);
   opacity: 0;
-}
-
-.splash-actions {
-  position: absolute;
-  left: 24px;
-  right: 24px;
-  bottom: calc(36px + var(--safe-bottom));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  animation: bs-rise 0.5s 3.05s cubic-bezier(0.2, 0.9, 0.3, 1) both;
-  transition: opacity 0.24s ease, transform 0.28s var(--ease-spring);
-}
-
-.splash-actions-exit {
-  opacity: 0;
-  transform: translateY(14px);
-}
-
-.splash-continue-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 28px;
-  border-radius: 9999px;
-  border: 2px solid #111111;
-  background: #111111;
-  color: #d2f24c;
-  font-family: var(--font-sans);
-  font-size: 15px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 3px 4px 0 #d2f24c;
-  transition: transform 0.16s var(--ease-pop), box-shadow 0.16s ease;
-}
-
-.splash-continue-btn:active {
-  transform: translate(2px, 2px);
-  box-shadow: 1px 2px 0 #d2f24c;
-}
-
-.splash-replay-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 48px;
-  padding: 0 18px;
-  border-radius: 9999px;
-  border: 2px solid #111111;
-  background: transparent;
-  color: #111111;
-  font-family: var(--font-sans);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.16s var(--ease-pop), background-color 0.16s ease;
-}
-
-.splash-replay-btn:active {
-  transform: scale(0.96);
-  background: rgba(17, 17, 17, 0.06);
 }
 
 @keyframes bs-pop {

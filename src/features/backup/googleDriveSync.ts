@@ -1,19 +1,20 @@
 import { db, getOrCreateBackupState } from '../../db/schema';
-import { exportVaultToZip, importVaultFromZip } from './zipBackup';
+import { exportVaultToZip, importVaultFromZip, type ZipImportResult } from './zipBackup';
 
 const DRIVE_BACKUP_FILENAME = 'billsafe-vault.zip';
 
-export interface DriveSyncStatus {
+export interface DriveBackupStatus {
   configured: boolean;
   connected: boolean;
-  lastSyncAt?: string;
+  lastBackupAt?: string;
   fileId?: string;
   message: string;
 }
 
 /**
- * Google Drive (drive.file scope) zero-loss sync adapter.
- * Uses user-authorized OAuth access token when VITE_GOOGLE_CLIENT_ID is configured.
+ * Manual Google Drive (drive.file scope) archive backup & restore adapter.
+ * Supabase is the live multi-device sync source of truth; Drive never overwrites
+ * live records automatically and only runs on explicit user trigger.
  */
 export function isGoogleDriveConfigured(): boolean {
   return Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
@@ -62,7 +63,9 @@ export async function requestGoogleDriveToken(): Promise<string> {
   });
 }
 
-export async function syncVaultToGoogleDrive(accessToken: string): Promise<DriveSyncStatus> {
+export async function backupVaultToGoogleDrive(
+  accessToken: string,
+): Promise<DriveBackupStatus> {
   const state = await getOrCreateBackupState(db);
   const zipBytes = await exportVaultToZip(db);
   const zipBuffer = new ArrayBuffer(zipBytes.byteLength);
@@ -96,13 +99,14 @@ export async function syncVaultToGoogleDrive(accessToken: string): Promise<Drive
   });
 
   if (!resp.ok) {
-    throw new Error(`Google Drive upload failed (${resp.status})`);
+    throw new Error(`Google Drive backup upload failed (${resp.status})`);
   }
 
   const result = (await resp.json()) as { id: string };
   const now = new Date().toISOString();
+  const latestState = await getOrCreateBackupState(db);
   await db.reminderBackupState.put({
-    ...state,
+    ...latestState,
     driveConnected: true,
     driveFileId: result.id,
     lastDriveSyncAt: now,
@@ -112,12 +116,14 @@ export async function syncVaultToGoogleDrive(accessToken: string): Promise<Drive
     configured: true,
     connected: true,
     fileId: result.id,
-    lastSyncAt: now,
-    message: 'Synced encrypted vault archive to Google Drive (drive.file).',
+    lastBackupAt: now,
+    message: 'Manual vault archive backed up to Google Drive (drive.file).',
   };
 }
 
-export async function restoreVaultFromGoogleDrive(accessToken: string): Promise<number> {
+export async function restoreManualBackupFromGoogleDrive(
+  accessToken: string,
+): Promise<ZipImportResult> {
   const listResp = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=name='${DRIVE_BACKUP_FILENAME}' and trashed=false&fields=files(id,name,modifiedTime)`,
     { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -126,7 +132,7 @@ export async function restoreVaultFromGoogleDrive(accessToken: string): Promise<
 
   const data = (await listResp.json()) as { files?: Array<{ id: string }> };
   const fileId = data.files?.[0]?.id;
-  if (!fileId) throw new Error('No BillSafe backup found in Google Drive');
+  if (!fileId) throw new Error('No BillSafe manual backup found in Google Drive');
 
   const dlResp = await fetch(
     `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
@@ -135,6 +141,5 @@ export async function restoreVaultFromGoogleDrive(accessToken: string): Promise<
   if (!dlResp.ok) throw new Error('Failed to download Drive backup');
 
   const zipBytes = new Uint8Array(await dlResp.arrayBuffer());
-  const summary = await importVaultFromZip(zipBytes, db);
-  return summary.purchasesRestored;
+  return importVaultFromZip(zipBytes, db, { mode: 'merge' });
 }

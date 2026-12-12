@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { App } from '../src/app/App';
 import { db, wipeAllLocalData } from '../src/db/schema';
 import { computeGstinCheckDigit } from '../src/features/pakkabill/validator';
+import { setNativeFileExportAdapterForTests } from '../src/lib/download';
 
 describe('BillSafe Mobile App Shell', () => {
   beforeEach(async () => {
@@ -20,10 +21,16 @@ describe('BillSafe Mobile App Shell', () => {
     expect(await screen.findByText(/Sign in to BillSafe/i, {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Vault$/i })).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(/Full Name/i), {
+    const nameInput = screen.getByLabelText(/Full Name/i) as HTMLInputElement;
+    const phoneInput = screen.getByLabelText(/Phone Number/i) as HTMLInputElement;
+    expect(nameInput.getAttribute('autocomplete')).toBe('off');
+    expect(phoneInput.getAttribute('autocomplete')).toBe('off');
+    expect(nameInput.closest('form')?.getAttribute('autocomplete')).toBe('off');
+
+    fireEvent.change(nameInput, {
       target: { value: 'Aarav Mehta' },
     });
-    fireEvent.change(screen.getByLabelText(/Phone Number/i), {
+    fireEvent.change(phoneInput, {
       target: { value: '9876543210' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Continue to Vault/i }));
@@ -38,15 +45,18 @@ describe('BillSafe Mobile App Shell', () => {
     const nativeCalls: string[] = [];
     const origConfirm = window.confirm;
     window.confirm = () => true;
+    setNativeFileExportAdapterForTests({
+      isNative: () => true,
+      writeFile: async (opts) => {
+        nativeCalls.push(`write:${opts.path}`);
+        return { uri: `file:///cache/${opts.path}` };
+      },
+      share: async (opts) => {
+        nativeCalls.push(`share:${opts.files?.[0] ?? opts.title ?? ''}`);
+        return { activityType: 'test' };
+      },
+    });
     (window as unknown as { BillSafeNative?: unknown }).BillSafeNative = {
-      saveFile: (_b64: string, fileName: string) => {
-        nativeCalls.push(`save:${fileName}`);
-        return true;
-      },
-      shareFile: (_b64: string, fileName: string) => {
-        nativeCalls.push(`share:${fileName}`);
-        return true;
-      },
       scheduleCalendarEvent: (title: string, _desc: string, dateIso: string) => {
         nativeCalls.push(`calendar:${title}:${dateIso}`);
         return true;
@@ -113,10 +123,10 @@ describe('BillSafe Mobile App Shell', () => {
       expect(screen.queryByRole('button', { name: /Going for repair\?/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /1-Tap Escalation Kit/i })).toBeNull();
 
-      // 1-Tap Claim Kit PDF export via BillSafeNative
+      // 1-Tap Claim Kit PDF export via Capacitor Filesystem + Share
       fireEvent.click(screen.getByRole('button', { name: /1-Tap Claim Kit PDF/i }));
       await waitFor(() => {
-        expect(nativeCalls.some((c) => c.startsWith('share:BillSafe-Claim-Kit-'))).toBe(true);
+        expect(nativeCalls.some((c) => c.startsWith('share:file:///cache/exports/BillSafe-Claim-Kit-'))).toBe(true);
       });
 
       // Resale Passport flow
@@ -177,7 +187,7 @@ describe('BillSafe Mobile App Shell', () => {
       expect(screen.getByText(/\+91 9876543210/i)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: /Export Local ZIP Backup/i }));
       await waitFor(() => {
-        expect(nativeCalls).toContain('save:billsafe-backup.zip');
+        expect(nativeCalls).toContain('write:billsafe-exports/billsafe-backup.zip');
       });
 
       // Send Feedback connected to Gmail
@@ -197,13 +207,16 @@ describe('BillSafe Mobile App Shell', () => {
         ).toBe(true);
       });
 
-      // Delete purchase from ItemHub
+      // Delete purchase from ItemHub (soft delete with sync outbox propagation)
       fireEvent.click(screen.getByRole('button', { name: /^Vault$/i }));
       fireEvent.click(await screen.findByText(/2\.0T Dual Inverter Split AC/i));
       fireEvent.click(await screen.findByRole('button', { name: /Delete purchase/i }));
       await waitFor(async () => {
-        expect(await db.purchases.count()).toBe(0);
+        expect(await db.purchases.filter((p) => !p.deletedAt).count()).toBe(0);
       });
+      const allPurchases = await db.purchases.toArray();
+      expect(allPurchases[0]?.deletedAt).toBeTruthy();
+      expect(await db.syncOutbox.where('recordId').equals(allPurchases[0]!.id).count()).toBe(1);
 
       // Log out returns to LoginScreen
       fireEvent.click(screen.getByRole('button', { name: /^Home$/i }));
@@ -212,6 +225,7 @@ describe('BillSafe Mobile App Shell', () => {
       expect(await screen.findByText(/Sign in to BillSafe/i)).toBeTruthy();
     } finally {
       window.confirm = origConfirm;
+      setNativeFileExportAdapterForTests(null);
       delete (window as unknown as { BillSafeNative?: unknown }).BillSafeNative;
     }
   });

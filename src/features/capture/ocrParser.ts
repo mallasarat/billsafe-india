@@ -7,6 +7,21 @@ import { analyzeLifecycleLabel, type LifecycleScanResult } from './lifecycleScan
 
 export type FieldConfidence = 'high' | 'medium' | 'low';
 
+export type ReviewFieldKey = 'storeName' | 'purchaseDate' | 'amountRupees' | 'sellerGstin';
+
+export interface FieldConfidenceHint {
+  confidence: FieldConfidence | 'missing';
+  hint: string;
+}
+
+export interface GstinValidationStatus {
+  status: 'empty' | 'valid' | 'invalid_format' | 'invalid_checksum';
+  validFormat: boolean;
+  validChecksum: boolean;
+  normalized: string;
+  message: string;
+}
+
 export interface ExtractedField<T> {
   value: T;
   confidence: FieldConfidence;
@@ -29,6 +44,54 @@ export interface InvoiceOcrExtraction {
   hasTaxMention: boolean;
   lifecycle: LifecycleScanResult;
   barcodes: string[];
+  confidenceHints: Record<ReviewFieldKey, FieldConfidenceHint>;
+  gstinValidation: GstinValidationStatus;
+}
+
+/**
+ * Validates Indian 15-character GSTIN format and mod-36 check digit locally
+ * and produces a user-facing validation status for the review screen.
+ */
+export function assessGstinInput(rawGstin?: string | null): GstinValidationStatus {
+  const normalized = (rawGstin ?? '').replace(/[\s-]+/g, '').toUpperCase();
+  if (!normalized) {
+    return {
+      status: 'empty',
+      validFormat: false,
+      validChecksum: false,
+      normalized: '',
+      message: 'Optional — 15-char GSTIN validated locally (format + mod-36 checksum).',
+    };
+  }
+  const check = validateGstinChecksum(normalized);
+  if (!check.validFormat) {
+    return {
+      status: 'invalid_format',
+      validFormat: false,
+      validChecksum: false,
+      normalized: check.normalized,
+      message:
+        normalized.length < 15
+          ? `Incomplete GSTIN (${normalized.length}/15 chars) — expected format like 27AAACR5055K1Z5.`
+          : 'Invalid GSTIN format — expected 15 characters like 27AAACR5055K1Z5.',
+    };
+  }
+  if (!check.validChecksum) {
+    return {
+      status: 'invalid_checksum',
+      validFormat: true,
+      validChecksum: false,
+      normalized: check.normalized,
+      message: 'GSTIN format matches, but check digit (char 15) failed checksum — please verify.',
+    };
+  }
+  return {
+    status: 'valid',
+    validFormat: true,
+    validChecksum: true,
+    normalized: check.normalized,
+    message: 'Valid 15-char GSTIN format & checksum verified locally.',
+  };
 }
 
 const MONTH_INDEX: Record<string, string> = {
@@ -73,16 +136,16 @@ const ONLINE_STORES = [
 ];
 
 const KNOWN_RETAIL_STORES: Array<{ match: RegExp; name: string; storeType: StoreType }> = [
-  { match: /\bamazon(?:\.in)?\b/i, name: 'Amazon', storeType: 'online' },
+  { match: /\bamazon(?:\.in)?\b|अमेज़न|अमेजन/i, name: 'Amazon', storeType: 'online' },
   { match: /\b(?:appario|cocoblu|cloudtail|clicktech|rk\s*world)\b/i, name: 'Amazon', storeType: 'online' },
-  { match: /\bflipkart\b/i, name: 'Flipkart', storeType: 'online' },
+  { match: /\bflipkart\b|फ्लिपकार्ट/i, name: 'Flipkart', storeType: 'online' },
   { match: /\btata\s*cliq\b/i, name: 'Tata CLiQ', storeType: 'online' },
   { match: /\bjiomart\b/i, name: 'JioMart', storeType: 'online' },
   { match: /\bmeesho\b/i, name: 'Meesho', storeType: 'online' },
   { match: /\bpepperfry\b/i, name: 'Pepperfry', storeType: 'online' },
-  { match: /\bcroma\b/i, name: 'Croma', storeType: 'offline' },
-  { match: /\breliance\s*(?:digital|retail)\b/i, name: 'Reliance Digital', storeType: 'offline' },
-  { match: /\bvijay\s*sales\b/i, name: 'Vijay Sales', storeType: 'offline' },
+  { match: /\bcroma\b|क्रोमा/i, name: 'Croma', storeType: 'offline' },
+  { match: /\breliance\s*(?:digital|retail)\b|रिलायंस\s*(?:डिजिटल|रिटेल)/i, name: 'Reliance Digital', storeType: 'offline' },
+  { match: /\bvijay\s*sales\b|विजय\s*सेल्स/i, name: 'Vijay Sales', storeType: 'offline' },
   { match: /\bbajaj\s*electronics\b/i, name: 'Bajaj Electronics', storeType: 'offline' },
   { match: /\bpai\s*international\b/i, name: 'Pai International', storeType: 'offline' },
   { match: /\bpoorvika\b/i, name: 'Poorvika Mobiles', storeType: 'offline' },
@@ -385,12 +448,12 @@ function extractGstin(text: string): ExtractedField<string> | undefined {
     if (/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(compact)) {
       return {
         value: compact,
-        confidence: validateGstinChecksum(compact).validChecksum ? 'high' : 'medium',
+        confidence: validateGstinChecksum(compact).validChecksum ? 'high' : 'low',
       };
     }
   }
 
-  return fallback ? { value: fallback, confidence: 'medium' } : undefined;
+  return fallback ? { value: fallback, confidence: 'low' } : undefined;
 }
 
 function extractInvoiceNumber(text: string, baseConf?: number): ExtractedField<string> | undefined {
@@ -490,7 +553,7 @@ function extractAmountRupees(
     const line = lines[i];
     if (!line) continue;
     if (
-      /(?:GRAND\s*TOTAL|TOTAL\s*AMOUNT|NET\s*(?:PAYABLE|TOTAL|AMOUNT)|AMOUNT\s*(?:PAYABLE|PAID)|TOTAL\s*PAID|INVOICE\s*(?:VALUE|TOTAL|AMOUNT)|BILL\s*(?:AMOUNT|TOTAL)|ORDER\s*TOTAL|FINAL\s*AMOUNT|PAYABLE\s*AMOUNT|TOTAL\s*\(INCL|TOTAL\s*(?:INR|RS\.?))\b/i.test(
+      /(?:GRAND\s*TOTAL|TOTAL\s*(?:AMOUNT|AMT)|NET\s*(?:PAYABLE|TOTAL|AMOUNT|AMT)|AMOUNT\s*(?:PAYABLE|PAID)|TOTAL\s*PAID|INVOICE\s*(?:VALUE|TOTAL|AMOUNT)|BILL\s*(?:AMOUNT|AMT|TOTAL)|ORDER\s*TOTAL|FINAL\s*AMOUNT|PAYABLE\s*AMOUNT|TOTAL\s*\(INCL|TOTAL\s*(?:INR|RS\.?))\b/i.test(
         line,
       )
     ) {
@@ -768,15 +831,36 @@ function extractPaymentMode(text: string): ExtractedField<string> | undefined {
   return { value: modeMatch[1].trim(), confidence: 'medium' };
 }
 
+const DEVANAGARI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+
+function normalizeHindiKeywordsAndDigits(input: string): string {
+  let out = input;
+  for (let d = 0; d < DEVANAGARI_DIGITS.length; d += 1) {
+    out = out.replaceAll(DEVANAGARI_DIGITS[d], String(d));
+  }
+  return out
+    .replace(/कुल\s*(?:देय\s*)?राशि|महायोग/g, 'GRAND TOTAL')
+    .replace(/देय\s*राशि/g, 'AMOUNT PAYABLE')
+    .replace(/कुल/g, 'TOTAL')
+    .replace(/बिल\s*दिनांक|दिनांक|तारीख/g, 'DATE')
+    .replace(/बिल\s*(?:संख्या|नंबर)|रसीद\s*(?:संख्या|नंबर)/g, 'BILL NO')
+    .replace(/विक्रेता(?:\s*का\s*नाम)?|दुकान/g, 'SELLER')
+    .replace(/जीएसटीआईएन|जीएसटी\s*नंबर|जीएसटी/g, 'GSTIN')
+    .replace(/रुपये|रु\.?/g, 'Rs. ')
+    .replace(/नकद/g, 'Cash')
+    .replace(/यूपीआई/g, 'UPI');
+}
+
 /**
  * Post-processes raw Tesseract / PDF text to strip table border artifacts,
+ * normalize Devanagari digits & Hindi receipt labels,
  * fix common Indian invoice OCR substitutions (O/0, I/1, G5TIN, T0TAL, R5.),
  * and normalize spacing for deterministic field parsing.
  */
 export function cleanOcrText(rawText: string): string {
   if (!rawText) return '';
 
-  const normalized = rawText
+  const normalized = normalizeHindiKeywordsAndDigits(rawText)
     .replace(/\r\n?/g, '\n')
     .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
     .replace(/[‘’]/g, "'")
@@ -816,9 +900,58 @@ export function cleanOcrText(rawText: string): string {
   return cleanedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+function buildReviewConfidenceHints(args: {
+  storeName?: ExtractedField<string>;
+  purchaseDate?: ExtractedField<string>;
+  amountRupees?: ExtractedField<string>;
+  sellerGstin?: ExtractedField<string>;
+  gstinValidation: GstinValidationStatus;
+}): Record<ReviewFieldKey, FieldConfidenceHint> {
+  const { storeName, purchaseDate, amountRupees, sellerGstin, gstinValidation } = args;
+
+  const storeHint: FieldConfidenceHint = !storeName
+    ? { confidence: 'missing', hint: 'Seller not detected — enter shop or marketplace name' }
+    : storeName.confidence === 'high'
+      ? { confidence: 'high', hint: 'Matched seller confidently' }
+      : storeName.confidence === 'medium'
+        ? { confidence: 'medium', hint: 'Detected seller line — confirm spelling' }
+        : { confidence: 'low', hint: 'Guessed from receipt header — please verify' };
+
+  const dateHint: FieldConfidenceHint = !purchaseDate
+    ? { confidence: 'missing', hint: 'Date not found — select purchase date' }
+    : purchaseDate.confidence === 'high'
+      ? { confidence: 'high', hint: 'Matched labeled invoice date' }
+      : purchaseDate.confidence === 'medium'
+        ? { confidence: 'medium', hint: 'Found date on receipt — confirm purchase date' }
+        : { confidence: 'low', hint: 'Low OCR confidence on date — verify day/month' };
+
+  const amountHint: FieldConfidenceHint = !amountRupees
+    ? { confidence: 'missing', hint: 'Amount not detected — enter grand total paid' }
+    : amountRupees.confidence === 'high'
+      ? { confidence: 'high', hint: 'Matched grand total payable' }
+      : amountRupees.confidence === 'medium'
+        ? { confidence: 'medium', hint: 'Extracted largest ₹ amount — confirm final total' }
+        : { confidence: 'low', hint: 'Low confidence total — verify against bill' };
+
+  const gstinHint: FieldConfidenceHint = !sellerGstin
+    ? { confidence: 'missing', hint: 'No 15-char GSTIN found on bill' }
+    : gstinValidation.validChecksum
+      ? { confidence: 'high', hint: 'Format & mod-36 checksum verified locally' }
+      : gstinValidation.validFormat
+        ? { confidence: 'low', hint: 'GSTIN checksum failed — verify digit 15' }
+        : { confidence: 'low', hint: 'Invalid GSTIN format — verify 15-char code' };
+
+  return {
+    storeName: storeHint,
+    purchaseDate: dateHint,
+    amountRupees: amountHint,
+    sellerGstin: gstinHint,
+  };
+}
+
 /**
  * Parses Indian retail/online invoice text + detected barcodes into structured PurchaseRecord
- * fields with confidence scores and box-label lifecycle metadata.
+ * fields with confidence scores, review hints, local GSTIN validation, and box-label metadata.
  */
 export function parseIndianInvoiceText(
   rawText: string,
@@ -830,6 +963,7 @@ export function parseIndianInvoiceText(
   const baseConf = options?.ocrConfidence;
 
   const sellerGstin = extractGstin(combinedText);
+  const gstinValidation = assessGstinInput(sellerGstin?.value);
   const invoiceNumber = extractInvoiceNumber(combinedText, baseConf);
   const purchaseDate = extractPurchaseDate(combinedText, baseConf);
   const amount = extractAmountRupees(combinedText, baseConf);
@@ -859,6 +993,14 @@ export function parseIndianInvoiceText(
       : 'high'
     : undefined;
 
+  const confidenceHints = buildReviewConfidenceHints({
+    storeName,
+    purchaseDate,
+    amountRupees: amount?.rupees,
+    sellerGstin,
+    gstinValidation,
+  });
+
   return {
     productName,
     brandName,
@@ -881,5 +1023,7 @@ export function parseIndianInvoiceText(
     hasTaxMention,
     lifecycle,
     barcodes,
+    confidenceHints,
+    gstinValidation,
   };
 }

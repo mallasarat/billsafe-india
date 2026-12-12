@@ -1,24 +1,26 @@
 package in.billsafe.app;
 
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.MutableContextWrapper;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.CalendarContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
+import android.util.Patterns;
+import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
 import androidx.core.content.IntentCompat;
 import androidx.credentials.ClearCredentialStateRequest;
 import androidx.credentials.Credential;
@@ -31,49 +33,45 @@ import androidx.credentials.exceptions.ClearCredentialException;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialException;
 import androidx.credentials.exceptions.NoCredentialException;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.WebViewListener;
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
+    private static final String DEFAULT_APP_SCHEME = "https";
+    private static final String DEFAULT_APP_HOST = "localhost";
     private static final int MAX_SHARED_FILES = 6;
     private static final int MAX_FILE_BYTES = 15 * 1024 * 1024;
-    private boolean isPageLoaded = false;
-    private String pendingShareJs = null;
-    private byte[] pendingExportBytes = null;
-    private CredentialManager credentialManager = null;
+    private static final int MAX_TITLE_LENGTH = 160;
+    private static final int MAX_DESCRIPTION_LENGTH = 2000;
+    private static final int MAX_EMAIL_LENGTH = 254;
+    private static final int MAX_SUBJECT_LENGTH = 200;
+    private static final int MAX_BODY_LENGTH = 8000;
+    private static final int MAX_CLIENT_ID_LENGTH = 256;
 
-    private final ActivityResultLauncher<Intent> saveDocumentLauncher =
-        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-            byte[] data = pendingExportBytes;
-            pendingExportBytes = null;
-            if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || data == null) {
-                return;
-            }
-            Uri uri = result.getData().getData();
-            if (uri == null) return;
-            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-                if (out != null) {
-                    out.write(data);
-                    out.flush();
-                }
-            } catch (Exception ignored) {
-                // Ignore write error cleanly
-            }
-        });
+    private static final Pattern ISO_DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    private static final Pattern GOOGLE_CLIENT_ID_PATTERN = Pattern.compile(
+        "^[a-zA-Z0-9._-]+\\.apps\\.googleusercontent\\.com$"
+    );
+
+    private volatile boolean isPageLoaded = false;
+    private volatile boolean isTrustedOriginLoaded = false;
+    private String pendingShareJs = null;
+    private CredentialManager credentialManager = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,6 +81,7 @@ public class MainActivity extends BridgeActivity {
                 String url = webView != null ? webView.getUrl() : null;
                 if (url != null && !"about:blank".equals(url)) {
                     isPageLoaded = false;
+                    isTrustedOriginLoaded = isTrustedAppUrl(url);
                 }
             }
 
@@ -90,6 +89,14 @@ public class MainActivity extends BridgeActivity {
             public void onPageLoaded(WebView webView) {
                 String url = webView != null ? webView.getUrl() : null;
                 if (url == null || "about:blank".equals(url)) {
+                    return;
+                }
+                boolean trusted = isTrustedAppUrl(url);
+                isTrustedOriginLoaded = trusted;
+                if (!trusted) {
+                    isPageLoaded = false;
+                    webView.stopLoading();
+                    webView.loadUrl(getExpectedAppOriginUrl());
                     return;
                 }
                 isPageLoaded = true;
@@ -103,8 +110,13 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         credentialManager = CredentialManager.create(this);
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().addJavascriptInterface(new BillSafeNativeBridge(), "BillSafeNative");
+
+        Bridge bridge = getBridge();
+        if (bridge != null && bridge.getWebView() != null) {
+            WebView webView = bridge.getWebView();
+            hardenWebViewSettings(webView);
+            bridge.setWebViewClient(new HardenedBridgeWebViewClient(bridge));
+            webView.addJavascriptInterface(new BillSafeNativeBridge(), "BillSafeNative");
         }
         handleShareIntent(getIntent());
     }
@@ -116,93 +128,161 @@ public class MainActivity extends BridgeActivity {
         handleShareIntent(intent);
     }
 
-    private String sanitizeFileName(String rawName) {
-        if (rawName == null || rawName.trim().isEmpty()) return "billsafe-export";
-        String cleaned = rawName.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
-        return cleaned.isEmpty() ? "billsafe-export" : cleaned;
+    private String getExpectedAppOriginUrl() {
+        Bridge bridge = getBridge();
+        if (bridge != null && bridge.getAppUrl() != null && !bridge.getAppUrl().isEmpty()) {
+            Uri parsed = Uri.parse(bridge.getAppUrl());
+            if (isTrustedAppUri(parsed)) {
+                return parsed.getScheme() + "://" + parsed.getHost() + "/";
+            }
+        }
+        return DEFAULT_APP_SCHEME + "://" + DEFAULT_APP_HOST + "/";
     }
 
-    private void launchShareIntent(byte[] bytes, String fileName, String mimeType, String title, String text) {
+    private boolean isTrustedAppUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
         try {
-            File exportDir = new File(getCacheDir(), "exports");
-            if (!exportDir.exists() && !exportDir.mkdirs()) {
+            return isTrustedAppUri(Uri.parse(rawUrl));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isTrustedAppUri(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) return false;
+
+        String expectedScheme = DEFAULT_APP_SCHEME;
+        String expectedHost = DEFAULT_APP_HOST;
+        Bridge bridge = getBridge();
+        if (bridge != null) {
+            if (bridge.getScheme() != null && !bridge.getScheme().isEmpty()) {
+                expectedScheme = bridge.getScheme();
+            }
+            if (bridge.getHost() != null && !bridge.getHost().isEmpty()) {
+                expectedHost = bridge.getHost();
+            }
+        }
+        return (
+            expectedScheme.equalsIgnoreCase(scheme) &&
+            expectedHost.equalsIgnoreCase(host) &&
+            uri.getUserInfo() == null &&
+            uri.getPort() == -1
+        );
+    }
+
+    private boolean isTrustedWebViewOnUiThread() {
+        Bridge bridge = getBridge();
+        if (bridge == null || bridge.getWebView() == null) return false;
+        return isTrustedAppUrl(bridge.getWebView().getUrl());
+    }
+
+    @SuppressWarnings("deprecation")
+    private void hardenWebViewSettings(WebView webView) {
+        webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        WebSettings settings = webView.getSettings();
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setGeolocationEnabled(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSaveFormData(false);
+        settings.setSafeBrowsingEnabled(true);
+    }
+
+    private final class HardenedBridgeWebViewClient extends BridgeWebViewClient {
+
+        HardenedBridgeWebViewClient(Bridge bridge) {
+            super(bridge);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri url = request != null ? request.getUrl() : null;
+            if (url == null) return true;
+
+            if (isTrustedAppUri(url)) {
+                return super.shouldOverrideUrlLoading(view, request);
+            }
+
+            if (!request.isForMainFrame()) {
+                return true;
+            }
+
+            String scheme = url.getScheme() != null
+                ? url.getScheme().toLowerCase(Locale.ROOT)
+                : "";
+            if (!"https".equals(scheme) && !"http".equals(scheme)) {
+                return true;
+            }
+            return super.shouldOverrideUrlLoading(view, request);
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            if (url != null && !"about:blank".equals(url) && !isTrustedAppUrl(url)) {
+                isTrustedOriginLoaded = false;
+                view.stopLoading();
+                view.loadUrl(getExpectedAppOriginUrl());
                 return;
             }
-            File outFile = new File(exportDir, sanitizeFileName(fileName));
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(bytes);
-                fos.flush();
-            }
-            Uri contentUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", outFile);
-            String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
-                ? mimeType.split(";")[0].trim()
-                : "application/octet-stream";
-
-            Intent shareIntent = new Intent(Intent.ACTION_SEND);
-            shareIntent.setType(resolvedMime);
-            shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
-            if (title != null && !title.isEmpty()) {
-                shareIntent.putExtra(Intent.EXTRA_SUBJECT, title);
-            }
-            if (text != null && !text.isEmpty()) {
-                shareIntent.putExtra(Intent.EXTRA_TEXT, text);
-            }
-            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-
-            Intent chooser = Intent.createChooser(shareIntent, (title != null && !title.isEmpty()) ? title : "Share from BillSafe");
-            startActivity(chooser);
-        } catch (Exception ignored) {
-            // Avoid crashing if no share target exists
+            super.onPageStarted(view, url, favicon);
         }
     }
 
+    private static String sanitizeSingleLineText(String raw, int maxLen) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("[\\p{Cntrl}]+", " ").trim();
+        return cleaned.length() > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+    }
+
+    private static String sanitizeMultiLineText(String raw, int maxLen) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), maxLen));
+        for (int i = 0; i < raw.length() && sb.length() < maxLen; i++) {
+            char ch = raw.charAt(i);
+            if (ch == '\n' || ch == '\t' || (ch >= 0x20 && ch != 0x7F)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private static String sanitizeIncomingDisplayName(String rawName, String fallback) {
+        if (rawName == null || rawName.trim().isEmpty()) return fallback;
+        String cleaned = rawName.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        while (cleaned.startsWith(".")) {
+            cleaned = cleaned.substring(1);
+        }
+        if (cleaned.isEmpty()) return fallback;
+        return cleaned.length() > 120 ? cleaned.substring(0, 120) : cleaned;
+    }
+
+    /**
+     * Minimal, origin-locked native bridge for OS capabilities without installed
+     * Capacitor plugins (Calendar insert, Gmail intent, Credential Manager, Battery settings).
+     * File saving and sharing use official @capacitor/filesystem and @capacitor/share plugins.
+     */
     @SuppressWarnings("unused")
     private final class BillSafeNativeBridge {
-        @JavascriptInterface
-        public boolean shareFile(String base64Data, String fileName, String mimeType, String title, String text) {
-            if (base64Data == null || base64Data.isEmpty()) return false;
-            try {
-                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                runOnUiThread(() -> launchShareIntent(bytes, fileName, mimeType, title, text));
-                return true;
-            } catch (Exception ignored) {
-                return false;
-            }
-        }
-
-        @JavascriptInterface
-        public boolean saveFile(String base64Data, String fileName, String mimeType) {
-            if (base64Data == null || base64Data.isEmpty()) return false;
-            try {
-                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                String safeName = sanitizeFileName(fileName);
-                String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
-                    ? mimeType.split(";")[0].trim()
-                    : "application/octet-stream";
-                runOnUiThread(() -> {
-                    pendingExportBytes = bytes;
-                    Intent createIntent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    createIntent.addCategory(Intent.CATEGORY_OPENABLE);
-                    createIntent.setType(resolvedMime);
-                    createIntent.putExtra(Intent.EXTRA_TITLE, safeName);
-                    try {
-                        saveDocumentLauncher.launch(createIntent);
-                    } catch (ActivityNotFoundException ex) {
-                        pendingExportBytes = null;
-                        launchShareIntent(bytes, safeName, resolvedMime, safeName, "");
-                    }
-                });
-                return true;
-            } catch (Exception ignored) {
-                return false;
-            }
-        }
 
         @JavascriptInterface
         public boolean scheduleCalendarEvent(String title, String description, String dateIso) {
-            if (dateIso == null || dateIso.trim().isEmpty()) return false;
+            if (!isTrustedOriginLoaded || dateIso == null) return false;
+            String normalizedDate = sanitizeSingleLineText(dateIso, 16);
+            if (!ISO_DATE_PATTERN.matcher(normalizedDate).matches()) {
+                return false;
+            }
             try {
-                LocalDate localDate = LocalDate.parse(dateIso.trim());
+                LocalDate localDate = LocalDate.parse(normalizedDate);
+                if (localDate.getYear() < 1970 || localDate.getYear() > 2100) {
+                    return false;
+                }
                 long startMillis = localDate
                     .atStartOfDay(ZoneId.systemDefault())
                     .toInstant()
@@ -212,23 +292,22 @@ public class MainActivity extends BridgeActivity {
                     .atStartOfDay(ZoneId.systemDefault())
                     .toInstant()
                     .toEpochMilli();
+                String safeTitle = sanitizeSingleLineText(title, MAX_TITLE_LENGTH);
+                if (safeTitle.isEmpty()) safeTitle = "BillSafe Deadline";
+                String safeDescription = sanitizeMultiLineText(description, MAX_DESCRIPTION_LENGTH);
+
                 Intent calendarIntent = new Intent(Intent.ACTION_INSERT)
                     .setData(CalendarContract.Events.CONTENT_URI)
                     .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
                     .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
                     .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
-                    .putExtra(
-                        CalendarContract.Events.TITLE,
-                        (title != null && !title.trim().isEmpty()) ? title.trim() : "BillSafe Deadline"
-                    )
-                    .putExtra(
-                        CalendarContract.Events.DESCRIPTION,
-                        description != null ? description : ""
-                    );
+                    .putExtra(CalendarContract.Events.TITLE, safeTitle)
+                    .putExtra(CalendarContract.Events.DESCRIPTION, safeDescription);
                 if (calendarIntent.resolveActivity(getPackageManager()) == null) {
                     return false;
                 }
                 runOnUiThread(() -> {
+                    if (!isTrustedWebViewOnUiThread()) return;
                     try {
                         startActivity(calendarIntent);
                     } catch (ActivityNotFoundException ignored) {
@@ -243,21 +322,24 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean sendFeedbackGmail(String toEmail, String subject, String body) {
-            String safeTo = toEmail != null ? toEmail.trim() : "";
-            String safeSubject = subject != null ? subject : "";
-            String safeBody = body != null ? body : "";
+            if (!isTrustedOriginLoaded) return false;
+            String safeTo = sanitizeSingleLineText(toEmail, MAX_EMAIL_LENGTH);
+            if (safeTo.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(safeTo).matches()) {
+                return false;
+            }
+            String safeSubject = sanitizeSingleLineText(subject, MAX_SUBJECT_LENGTH);
+            String safeBody = sanitizeMultiLineText(body, MAX_BODY_LENGTH);
 
             Intent gmailIntent = new Intent(Intent.ACTION_SENDTO);
             gmailIntent.setData(Uri.parse("mailto:"));
             gmailIntent.setPackage("com.google.android.gm");
-            if (!safeTo.isEmpty()) {
-                gmailIntent.putExtra(Intent.EXTRA_EMAIL, new String[]{ safeTo });
-            }
+            gmailIntent.putExtra(Intent.EXTRA_EMAIL, new String[]{ safeTo });
             gmailIntent.putExtra(Intent.EXTRA_SUBJECT, safeSubject);
             gmailIntent.putExtra(Intent.EXTRA_TEXT, safeBody);
 
             if (gmailIntent.resolveActivity(getPackageManager()) != null) {
                 runOnUiThread(() -> {
+                    if (!isTrustedWebViewOnUiThread()) return;
                     try {
                         startActivity(gmailIntent);
                     } catch (ActivityNotFoundException ignored) {
@@ -269,14 +351,13 @@ public class MainActivity extends BridgeActivity {
 
             Intent emailFallback = new Intent(Intent.ACTION_SENDTO);
             emailFallback.setData(Uri.parse("mailto:"));
-            if (!safeTo.isEmpty()) {
-                emailFallback.putExtra(Intent.EXTRA_EMAIL, new String[]{ safeTo });
-            }
+            emailFallback.putExtra(Intent.EXTRA_EMAIL, new String[]{ safeTo });
             emailFallback.putExtra(Intent.EXTRA_SUBJECT, safeSubject);
             emailFallback.putExtra(Intent.EXTRA_TEXT, safeBody);
 
             if (emailFallback.resolveActivity(getPackageManager()) != null) {
                 runOnUiThread(() -> {
+                    if (!isTrustedWebViewOnUiThread()) return;
                     try {
                         startActivity(Intent.createChooser(emailFallback, "Send Feedback via Gmail"));
                     } catch (ActivityNotFoundException ignored) {
@@ -291,19 +372,27 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean signInWithGoogle(String serverClientId) {
-            if (serverClientId == null || serverClientId.trim().isEmpty()) {
-                dispatchGoogleSignInResult(null, "Google Web Client ID is not configured.");
+            if (!isTrustedOriginLoaded) return false;
+            String trimmedClientId = sanitizeSingleLineText(serverClientId, MAX_CLIENT_ID_LENGTH);
+            if (
+                trimmedClientId.isEmpty() ||
+                !GOOGLE_CLIENT_ID_PATTERN.matcher(trimmedClientId).matches()
+            ) {
+                dispatchGoogleSignInResult(null, "Google Web Client ID is invalid or not configured.");
                 return false;
             }
-            String trimmedClientId = serverClientId.trim();
-            runOnUiThread(() -> launchGoogleCredentialRequest(trimmedClientId, true));
+            runOnUiThread(() -> {
+                if (!isTrustedWebViewOnUiThread()) return;
+                launchGoogleCredentialRequest(trimmedClientId, true);
+            });
             return true;
         }
 
         @JavascriptInterface
         public void signOutGoogle() {
-            if (credentialManager == null) return;
-            runOnUiThread(() ->
+            if (!isTrustedOriginLoaded || credentialManager == null) return;
+            runOnUiThread(() -> {
+                if (!isTrustedWebViewOnUiThread()) return;
                 credentialManager.clearCredentialStateAsync(
                     new ClearCredentialStateRequest(),
                     null,
@@ -319,8 +408,43 @@ public class MainActivity extends BridgeActivity {
                             // Ignore non-fatal clear state failures
                         }
                     }
-                )
-            );
+                );
+            });
+        }
+
+        @JavascriptInterface
+        public boolean openBatteryOptimizationSettings() {
+            if (!isTrustedOriginLoaded) return false;
+            Intent batteryIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            batteryIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (batteryIntent.resolveActivity(getPackageManager()) != null) {
+                runOnUiThread(() -> {
+                    if (!isTrustedWebViewOnUiThread()) return;
+                    try {
+                        startActivity(batteryIntent);
+                    } catch (ActivityNotFoundException ignored) {
+                        // Fall through silently
+                    }
+                });
+                return true;
+            }
+
+            Intent appDetailsIntent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            appDetailsIntent.setData(Uri.fromParts("package", getPackageName(), null));
+            appDetailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (appDetailsIntent.resolveActivity(getPackageManager()) != null) {
+                runOnUiThread(() -> {
+                    if (!isTrustedWebViewOnUiThread()) return;
+                    try {
+                        startActivity(appDetailsIntent);
+                    } catch (ActivityNotFoundException ignored) {
+                        // Ignore if settings unavailable
+                    }
+                });
+                return true;
+            }
+
+            return false;
         }
     }
 
@@ -403,7 +527,7 @@ public class MainActivity extends BridgeActivity {
                 serialized +
                 ");window.dispatchEvent(new CustomEvent('billsafeGoogleSignInResult',{detail:d}));})();";
             runOnUiThread(() -> {
-                if (getBridge() != null) {
+                if (getBridge() != null && isTrustedWebViewOnUiThread()) {
                     getBridge().eval(js, null);
                 }
             });
@@ -438,9 +562,17 @@ public class MainActivity extends BridgeActivity {
             for (int i = 0; i < limit; i++) {
                 Uri uri = uris.get(i);
                 if (uri == null) continue;
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+                if (!"content".equals(scheme) && !"file".equals(scheme)) {
+                    continue;
+                }
                 String mime = resolver.getType(uri);
                 if (mime == null) mime = "application/octet-stream";
-                String name = resolveDisplayName(resolver, uri, "shared-" + i);
+                mime = sanitizeSingleLineText(mime, 100);
+                String name = sanitizeIncomingDisplayName(
+                    resolveDisplayName(resolver, uri, "shared-" + i),
+                    "shared-" + i
+                );
                 byte[] bytes = readUriBytes(resolver, uri);
                 if (bytes == null || bytes.length == 0) continue;
 
@@ -454,10 +586,10 @@ public class MainActivity extends BridgeActivity {
             if (filesJson.length() == 0) return;
 
             JSONObject payload = new JSONObject();
-            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
-            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-            payload.put("title", subject != null ? subject : "");
-            payload.put("text", text != null ? text : "");
+            String subject = sanitizeSingleLineText(intent.getStringExtra(Intent.EXTRA_SUBJECT), MAX_SUBJECT_LENGTH);
+            String text = sanitizeMultiLineText(intent.getStringExtra(Intent.EXTRA_TEXT), MAX_DESCRIPTION_LENGTH);
+            payload.put("title", subject);
+            payload.put("text", text);
             payload.put("files", filesJson);
 
             String serialized = JSONObject.quote(payload.toString());
@@ -466,7 +598,7 @@ public class MainActivity extends BridgeActivity {
                 serialized +
                 ");window.__BILLSAFE_PENDING_SHARE__=p;" +
                 "window.dispatchEvent(new CustomEvent('billsafeShareReceived',{detail:p}));})();";
-            if (isPageLoaded) {
+            if (isPageLoaded && isTrustedOriginLoaded) {
                 pendingShareJs = null;
                 getBridge().eval(js, null);
             } else {
@@ -497,8 +629,9 @@ public class MainActivity extends BridgeActivity {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int total = 0;
-            int read;
-            while ((read = in.read(buf)) != -1) {
+            while (true) {
+                int read = in.read(buf);
+                if (read == -1) break;
                 total += read;
                 if (total > MAX_FILE_BYTES) return null;
                 out.write(buf, 0, read);

@@ -12,9 +12,9 @@
   },
   "onboarding": {
     "headline": "Your Shield Against Kacha Bills, Fake Repairs & Rejected Claims",
-    "subhead": "Protect high-value electronics, appliances, and vehicles in 5 minutes—100% free and stored privately on your device & Google Drive.",
-    "connectDrive": "Connect Google Drive Auto-Sync (Recommended)",
-    "connectDriveHint": "Prevents Android browser cache-clearing from wiping your warranties.",
+    "subhead": "Protect high-value electronics, appliances, and vehicles in 5 minutes—100% free, stored locally with optional Supabase cloud sync and manual Drive/ZIP backups.",
+    "connectDrive": "Back Up Manually to Google Drive (Optional)",
+    "connectDriveHint": "Create manual archive backups in Google Drive anytime without affecting live sync.",
     "checklistTitle": "5-Minute Home Vault Setup",
     "checklistHint": "Log 3+ existing household items to activate your shield immediately.",
     "ctaPrimary": "Protect 3+ Items Now",
@@ -58,9 +58,9 @@
     "disclaimer": "Disclaimer: BillSafe organizes user-provided receipts, photos, and job cards into clean PDF bundles for brand support and service follow-ups."
   },
   "settings": {
-    "backupTitle": "Zero-Loss Backup & Sync",
-    "driveConnect": "Connect Google Drive (drive.file)",
-    "driveSyncNow": "Sync to Drive Now",
+    "backupTitle": "Manual Archive Backup & Restore",
+    "driveConnect": "Back Up to Google Drive (drive.file)",
+    "driveSyncNow": "Back Up to Drive Now",
     "zipExport": "Export Local ZIP Backup",
     "zipImport": "Restore from ZIP Backup",
     "dpdpDelete": "Delete All My Data",

@@ -11,7 +11,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { db } from '../../db/schema';
+import { db, getOrCreateBackupState, getOrCreateDeviceId } from '../../db/schema';
 import type {
   AttachmentBlob,
   AttachmentKind,
@@ -19,6 +19,7 @@ import type {
   ItemCategory,
   PurchaseRecord,
   StoreType,
+  SyncableTableName,
 } from '../../db/types';
 import { createUuid, formatInrFromPaise, paiseFromRupees } from '../../lib/inr';
 import { todayIstDateString } from '../../lib/date';
@@ -30,13 +31,19 @@ import {
   resolveDeadlineStatus,
 } from '../deadlines/engine';
 import { findBrandInCatalog } from '../claims/brandCatalog';
+import { getCurrentSupabaseUser } from '../supabase/supabaseAuth';
+import { enqueueOutboxMutations, stampSyncMetadata } from '../supabase/syncEngine';
+import { rescheduleAllLocalReminders } from '../reminders/notificationScheduler';
 import { prepareFileForVault } from './imageCompression';
 import {
+  assessGstinInput,
   parseIndianInvoiceText,
   type FieldConfidence,
+  type FieldConfidenceHint,
   type InvoiceOcrExtraction,
+  type ReviewFieldKey,
 } from './ocrParser';
-import { runDocumentOcr } from './ocrRunner';
+import { runDocumentOcr, type OcrLanguage } from './ocrRunner';
 import { GlassCard, StatusTag } from '../../components';
 
 export interface PendingAttachmentDraft {
@@ -78,7 +85,8 @@ interface AttachmentScanJob {
   status: 'queued' | 'scanning' | 'done' | 'error';
   percent: number;
   message: string;
-  scanMode: 'bill' | 'box_label';
+  scanMode: 'bill' | 'thermal' | 'box_label';
+  language?: OcrLanguage;
   filledCount?: number;
   durationMs?: number;
 }
@@ -204,11 +212,17 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
   );
 
   // OCR & Barcode Scanner state (supports concurrent per-attachment scans)
+  const [ocrLanguage, setOcrLanguage] = useState<OcrLanguage>('eng');
+  const [thermalBoost, setThermalBoost] = useState(false);
   const [scanJobs, setScanJobs] = useState<Record<string, AttachmentScanJob>>({});
   const [ocrNote, setOcrNote] = useState<string | null>(null);
+  const [hasScannedOcr, setHasScannedOcr] = useState(false);
   const [detectedBarcodes, setDetectedBarcodes] = useState<string[]>([]);
   const [fieldConfidence, setFieldConfidence] = useState<
     Partial<Record<ConfidenceFieldKey, FieldConfidence>>
+  >({});
+  const [reviewHints, setReviewHints] = useState<
+    Partial<Record<ReviewFieldKey, FieldConfidenceHint>>
   >({});
 
   // Box / Rating-Plate Lifecycle fields
@@ -596,6 +610,10 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
 
     fieldConfidenceRef.current = nextConf;
     setFieldConfidence(nextConf);
+    if (ext.confidenceHints) {
+      setReviewHints(ext.confidenceHints);
+    }
+    setHasScannedOcr(true);
 
     const totalAutofilled = Object.keys(nextConf).length;
     if (totalAutofilled > 0 || filledLabels.length > 0) {
@@ -607,12 +625,26 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
     return filledLabels;
   };
 
+  const resolveEffectiveOcrMode = (
+    baseMode: 'bill' | 'box_label' = scanMode,
+    useThermal = thermalBoost,
+  ): 'bill' | 'thermal' | 'box_label' => {
+    if (baseMode === 'box_label') return 'box_label';
+    return useThermal ? 'thermal' : 'bill';
+  };
+
   const runOcrForAttachment = async (
     attachmentId: string,
     file: File,
-    options?: { forceOverwrite?: boolean; mode?: 'bill' | 'box_label'; displayFileName?: string },
+    options?: {
+      forceOverwrite?: boolean;
+      mode?: 'bill' | 'thermal' | 'box_label';
+      language?: OcrLanguage;
+      displayFileName?: string;
+    },
   ) => {
-    const mode = options?.mode ?? scanMode;
+    const mode = options?.mode ?? resolveEffectiveOcrMode();
+    const language = options?.language ?? ocrLanguage;
     const forceOverwrite = options?.forceOverwrite ?? false;
     const displayFileName = options?.displayFileName || file.name;
     activeAttachmentIdsRef.current.add(attachmentId);
@@ -625,6 +657,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         percent: 8,
         message: 'Preparing scan...',
         scanMode: mode,
+        language,
       },
     }));
 
@@ -640,10 +673,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               percent,
               message: status,
               scanMode: mode,
+              language,
             },
           }));
         },
-        { mode },
+        { mode, language },
       );
 
       // Ignore result if user removed this attachment while it was scanning
@@ -662,6 +696,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                 ? `${res.barcodes.length} barcode(s)`
                 : 'Scanned',
           scanMode: mode,
+          language: res.language,
           filledCount: filled.length,
           durationMs: res.durationMs,
         },
@@ -700,6 +735,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
           percent: 0,
           message: 'Scan failed — enter details manually',
           scanMode: mode,
+          language,
         },
       }));
     } finally {
@@ -719,12 +755,15 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
     if (hasFiles && initialSharedFiles) {
       (async () => {
         const incoming = initialSharedFiles.slice(0, 6);
+        const backupState = await getOrCreateBackupState(db);
+        const keepOriginal = Boolean(backupState.keepOriginalImages);
         const prepared: PendingAttachmentDraft[] = [];
         const existingNames = attachments.map((a) => a.fileName);
         for (const file of incoming) {
           const item = await prepareFileForVault(file, {
             userName,
             existingNames: [...existingNames, ...prepared.map((p) => p.fileName)],
+            keepOriginal,
           });
           const id = createUuid();
           activeAttachmentIdsRef.current.add(id);
@@ -769,12 +808,15 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
       return { id, file };
     });
 
+    const backupState = await getOrCreateBackupState(db);
+    const keepOriginal = Boolean(backupState.keepOriginalImages);
     const drafts: PendingAttachmentDraft[] = [];
     const existingNames = attachments.map((a) => a.fileName);
     for (const { id, file: f } of assigned) {
       const prep = await prepareFileForVault(f, {
         userName,
         existingNames: [...existingNames, ...drafts.map((d) => d.fileName)],
+        keepOriginal,
       });
       const defaultKind =
         currentMode === 'box_label' && attachmentKind === 'invoice'
@@ -879,6 +921,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         .toArray();
       const isDup = existing.some(
         (item) =>
+          !item.deletedAt &&
           item.id !== editingPurchase?.id &&
           ((invoiceNumber.trim() && item.invoiceNumber === invoiceNumber.trim()) ||
             (item.purchaseDate === effectivePurchaseDate &&
@@ -898,8 +941,13 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
       const matchedBrand = brandName.trim() ? findBrandInCatalog(brandName) : undefined;
       const purchaseId = editingPurchase ? editingPurchase.id : createUuid();
 
-      const purchase: PurchaseRecord = {
+      const deviceId = await getOrCreateDeviceId(db);
+      const userId = getCurrentSupabaseUser()?.uid ?? editingPurchase?.userId;
+
+      const rawPurchase: PurchaseRecord = {
         id: purchaseId,
+        userId,
+        deviceId,
         productName: productName.trim(),
         brandId: matchedBrand?.brandId,
         brandName: matchedBrand?.displayName || brandName.trim() || 'Other',
@@ -932,8 +980,17 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         tags: editingPurchase?.tags ?? [],
         duplicateFlag: editingPurchase ? editingPurchase.duplicateFlag || isDup : isDup,
         createdAt: editingPurchase?.createdAt ?? now,
-        updatedAt: now,
+        updatedAt: editingPurchase?.updatedAt ?? now,
+        deletedAt: null,
+        version: editingPurchase?.version ?? 0,
       };
+      const purchase = stampSyncMetadata(rawPurchase, {
+        deviceId,
+        userId,
+        nowIso: now,
+        deletedAt: null,
+        fallbackCreatedAt: editingPurchase?.createdAt ?? now,
+      });
 
       let deadlinesToPut: Deadline[] = [];
       const deadlineIdsToDelete: string[] = [];
@@ -941,7 +998,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
       if (!editingPurchase) {
         deadlinesToPut = buildDefaultDeadlines(purchase, today);
       } else {
-        const currentDeadlines = existingDeadlines ?? [];
+        const currentDeadlines = (existingDeadlines ?? []).filter((d) => !d.deletedAt);
         const dateOrCategoryChanged =
           purchase.purchaseDate !== editingPurchase.purchaseDate ||
           purchase.category !== editingPurchase.category;
@@ -973,6 +1030,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         if (nextPlan?.endDate) {
           if (planChanged || !existingExt) {
             deadlinesToPut.push({
+              ...existingExt,
               id: existingExt?.id ?? createUuid(),
               purchaseId,
               type: 'extended_warranty',
@@ -992,42 +1050,130 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         }
       }
 
+      const stampedDeadlinesToPut = deadlinesToPut.map((d) =>
+        stampSyncMetadata(d, { deviceId, userId, nowIso: now, deletedAt: null }),
+      );
+
+      const softDeletedDeadlines: Deadline[] = [];
+      if (deadlineIdsToDelete.length > 0) {
+        const currentById = new Map((existingDeadlines ?? []).map((d) => [d.id, d]));
+        for (const id of deadlineIdsToDelete) {
+          const prev = currentById.get(id);
+          if (prev && !prev.deletedAt) {
+            softDeletedDeadlines.push(
+              stampSyncMetadata(prev, { deviceId, userId, nowIso: now, deletedAt: now }),
+            );
+          }
+        }
+      }
+
       const keptIds = new Set(attachments.map((att) => att.id));
-      const removedAttachmentIds = (existingAttachments ?? [])
-        .filter((att) => !keptIds.has(att.id))
-        .map((att) => att.id);
+      const removedAttachments = (existingAttachments ?? []).filter(
+        (att) => !keptIds.has(att.id) && !att.deletedAt,
+      );
+      const softDeletedAttachments: AttachmentBlob[] = removedAttachments.map((att) =>
+        stampSyncMetadata<AttachmentBlob>(
+          { ...att, blob: new ArrayBuffer(0), byteSize: 0 },
+          {
+            deviceId,
+            userId,
+            nowIso: now,
+            deletedAt: now,
+            fallbackCreatedAt: att.capturedAt,
+          },
+        ),
+      );
 
       const blobRows: AttachmentBlob[] = attachments
         .filter((att) => !att.existing)
-        .map((att) => ({
-          id: att.id,
-          purchaseId,
-          kind: att.kind,
-          mimeType: att.mimeType,
-          fileName: att.fileName,
-          width: att.width,
-          height: att.height,
-          byteSize: att.byteSize,
-          blob: att.buffer,
-          capturedAt: att.capturedAt ?? now,
-        }));
+        .map((att) =>
+          stampSyncMetadata<AttachmentBlob>(
+            {
+              id: att.id,
+              purchaseId,
+              kind: att.kind,
+              mimeType: att.mimeType,
+              fileName: att.fileName,
+              width: att.width,
+              height: att.height,
+              byteSize: att.byteSize,
+              blob: att.buffer,
+              capturedAt: att.capturedAt ?? now,
+            },
+            {
+              deviceId,
+              userId,
+              nowIso: now,
+              deletedAt: null,
+              fallbackCreatedAt: att.capturedAt ?? now,
+            },
+          ),
+        );
 
-      await db.transaction('rw', [db.purchases, db.deadlines, db.attachments], async () => {
-        await db.purchases.put(purchase);
-        if (deadlineIdsToDelete.length > 0) {
-          await db.deadlines.bulkDelete(deadlineIdsToDelete);
-        }
-        if (deadlinesToPut.length > 0) {
-          await db.deadlines.bulkPut(deadlinesToPut);
-        }
-        if (removedAttachmentIds.length > 0) {
-          await db.attachments.bulkDelete(removedAttachmentIds);
-        }
-        if (blobRows.length > 0) {
-          await db.attachments.bulkPut(blobRows);
-        }
-      });
+      const outboxItems: Array<{
+        table: SyncableTableName;
+        recordId: string;
+        operation: 'upsert' | 'delete';
+        updatedAt: string;
+      }> = [
+        {
+          table: 'purchases',
+          recordId: purchase.id,
+          operation: 'upsert',
+          updatedAt: purchase.updatedAt,
+        },
+      ];
+      for (const d of stampedDeadlinesToPut) {
+        outboxItems.push({
+          table: 'deadlines',
+          recordId: d.id,
+          operation: 'upsert',
+          updatedAt: d.updatedAt!,
+        });
+      }
+      for (const d of softDeletedDeadlines) {
+        outboxItems.push({
+          table: 'deadlines',
+          recordId: d.id,
+          operation: 'delete',
+          updatedAt: d.updatedAt!,
+        });
+      }
+      for (const a of blobRows) {
+        outboxItems.push({
+          table: 'attachments',
+          recordId: a.id,
+          operation: 'upsert',
+          updatedAt: a.updatedAt!,
+        });
+      }
+      for (const a of softDeletedAttachments) {
+        outboxItems.push({
+          table: 'attachments',
+          recordId: a.id,
+          operation: 'delete',
+          updatedAt: a.updatedAt!,
+        });
+      }
 
+      await db.transaction(
+        'rw',
+        [db.purchases, db.deadlines, db.attachments, db.syncOutbox],
+        async () => {
+          await db.purchases.put(purchase);
+          const allDeadlinesToPut = [...softDeletedDeadlines, ...stampedDeadlinesToPut];
+          if (allDeadlinesToPut.length > 0) {
+            await db.deadlines.bulkPut(allDeadlinesToPut);
+          }
+          const allAttachmentsToPut = [...softDeletedAttachments, ...blobRows];
+          if (allAttachmentsToPut.length > 0) {
+            await db.attachments.bulkPut(allAttachmentsToPut);
+          }
+          await enqueueOutboxMutations(outboxItems, db, now);
+        },
+      );
+
+      void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
       await onSaved(purchaseId);
     } finally {
       setSaving(false);
@@ -1047,6 +1193,43 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
     (j) => j.status === 'queued' || j.status === 'scanning',
   );
   const isScanningAny = activeScanJobs.length > 0;
+  const primaryActiveJob = activeScanJobs[0];
+  const gstinValidation = assessGstinInput(sellerGstin);
+
+  const handleLanguageChange = (nextLang: OcrLanguage) => {
+    setOcrLanguage(nextLang);
+    const latestScanable = [...attachments].reverse().find((att) => att.sourceFile);
+    if (latestScanable?.sourceFile) {
+      const existingJob = scanJobs[latestScanable.id];
+      const busy = existingJob?.status === 'scanning' || existingJob?.status === 'queued';
+      if (!busy) {
+        void runOcrForAttachment(latestScanable.id, latestScanable.sourceFile, {
+          forceOverwrite: false,
+          mode: resolveEffectiveOcrMode(),
+          language: nextLang,
+          displayFileName: latestScanable.fileName,
+        });
+      }
+    }
+  };
+
+  const handleThermalBoostToggle = () => {
+    const nextThermal = !thermalBoost;
+    setThermalBoost(nextThermal);
+    const latestScanable = [...attachments].reverse().find((att) => att.sourceFile);
+    if (latestScanable?.sourceFile && scanMode !== 'box_label') {
+      const existingJob = scanJobs[latestScanable.id];
+      const busy = existingJob?.status === 'scanning' || existingJob?.status === 'queued';
+      if (!busy) {
+        void runOcrForAttachment(latestScanable.id, latestScanable.sourceFile, {
+          forceOverwrite: false,
+          mode: resolveEffectiveOcrMode('bill', nextThermal),
+          language: ocrLanguage,
+          displayFileName: latestScanable.fileName,
+        });
+      }
+    }
+  };
 
   const handleCaptureFromLiveCamera = async () => {
     const video = videoRef.current;
@@ -1346,6 +1529,82 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         />
       </label>
 
+      {/* OCR Language (Lazy Hindi) + Thermal Contrast Boost + Live Progress */}
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px' }}>
+        <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span className="lab">OCR Language:</span>
+            <button
+              type="button"
+              className={`pill-btn pill-btn-sm ${ocrLanguage === 'eng' ? 'pill-btn-dark' : ''}`}
+              style={ocrLanguage === 'eng' ? { color: 'var(--lime)' } : undefined}
+              aria-pressed={ocrLanguage === 'eng'}
+              onClick={() => handleLanguageChange('eng')}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              className={`pill-btn pill-btn-sm ${ocrLanguage === 'eng+hin' ? 'pill-btn-dark' : ''}`}
+              style={ocrLanguage === 'eng+hin' ? { color: 'var(--lime)' } : undefined}
+              aria-pressed={ocrLanguage === 'eng+hin'}
+              onClick={() => handleLanguageChange('eng+hin')}
+            >
+              EN + हिन्दी (Lazy)
+            </button>
+          </div>
+          {scanMode !== 'box_label' && (
+            <button
+              type="button"
+              className={`pill-btn pill-btn-sm ${thermalBoost ? 'pill-btn-dark' : ''}`}
+              style={thermalBoost ? { color: 'var(--lime)' } : undefined}
+              aria-pressed={thermalBoost}
+              onClick={handleThermalBoostToggle}
+            >
+              <Sparkles size={12} /> Faded / Thermal
+            </button>
+          )}
+        </div>
+        <div className="muted" style={{ fontSize: 11.5 }}>
+          {ocrLanguage === 'eng+hin'
+            ? 'Bilingual English + Hindi OCR active (Hindi language pack lazy-loaded in Web Worker).'
+            : 'Fast English OCR in Web Worker. Switch to EN + हिन्दी anytime to lazy-load Hindi.'}
+        </div>
+        {isScanningAny && primaryActiveJob && (
+          <div
+            data-testid="ocr-progress-banner"
+            style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 2 }}
+          >
+            <div className="row-between" style={{ fontSize: 11.5, fontWeight: 700 }}>
+              <span className="text-truncate">{primaryActiveJob.message}</span>
+              <span className="mono">{primaryActiveJob.percent}%</span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="OCR scan progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={primaryActiveJob.percent}
+              style={{
+                height: 6,
+                borderRadius: 999,
+                background: 'rgba(22,19,31,0.12)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${primaryActiveJob.percent}%`,
+                  height: '100%',
+                  background: 'var(--ink-primary)',
+                  transition: 'width 0.2s ease',
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </GlassCard>
+
       {/* Attachment Category + Uploaded Files + Per-Scan Concurrent OCR Progress */}
       {(attachments.length > 0 || ocrNote || detectedBarcodes.length > 0) && (
           <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1408,7 +1667,8 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                           onClick={() =>
                             void runOcrForAttachment(att.id, att.sourceFile!, {
                               forceOverwrite: true,
-                              mode: scanMode,
+                              mode: resolveEffectiveOcrMode(),
+                              language: ocrLanguage,
                               displayFileName: att.fileName,
                             })
                           }
@@ -1628,6 +1888,32 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             <ConfidenceChip level={fieldConfidence.productName} missing={!productName.trim()} />
           </div>
           <div className="glass-row-item">
+            <span className="lab" style={{ flex: 'none' }}>Seller</span>
+            <span
+              className="text-truncate"
+              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
+            >
+              {storeName || 'Not entered'}
+            </span>
+            <ConfidenceChip
+              level={fieldConfidence.storeName}
+              missing={hasScannedOcr && !storeName.trim()}
+            />
+          </div>
+          <div className="glass-row-item">
+            <span className="lab" style={{ flex: 'none' }}>Date</span>
+            <span
+              className="text-truncate"
+              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
+            >
+              {purchaseDate || 'Not set'}
+            </span>
+            <ConfidenceChip
+              level={fieldConfidence.purchaseDate}
+              missing={hasScannedOcr && !fieldConfidence.purchaseDate}
+            />
+          </div>
+          <div className="glass-row-item">
             <span className="lab" style={{ flex: 'none' }}>Amount</span>
             <span
               className="text-truncate"
@@ -1635,7 +1921,10 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             >
               {amountMinor > 0 ? formatInrFromPaise(amountMinor) : 'Not entered'}
             </span>
-            <ConfidenceChip level={fieldConfidence.amountRupees} />
+            <ConfidenceChip
+              level={fieldConfidence.amountRupees}
+              missing={hasScannedOcr && amountMinor <= 0}
+            />
           </div>
           <div className="glass-row-item">
             <span className="lab" style={{ flex: 'none' }}>Invoice no.</span>
@@ -1659,7 +1948,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               {sellerGstin || 'Not found'}
             </span>
             <ConfidenceChip
-              level={fieldConfidence.sellerGstin}
+              level={
+                gstinValidation.status === 'invalid_checksum' || gstinValidation.status === 'invalid_format'
+                  ? 'low'
+                  : fieldConfidence.sellerGstin
+              }
               missing={!sellerGstin.trim() && !isExempt}
             />
           </div>
@@ -1749,7 +2042,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <div className="field">
               <label htmlFor="purchase-date">
-                Invoice Date <ConfidenceChip level={fieldConfidence.purchaseDate} />
+                Invoice Date{' '}
+                <ConfidenceChip
+                  level={fieldConfidence.purchaseDate}
+                  missing={hasScannedOcr && !fieldConfidence.purchaseDate}
+                />
               </label>
               <input
                 id="purchase-date"
@@ -1760,10 +2057,19 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                   setPurchaseDate(e.target.value);
                 }}
               />
+              {hasScannedOcr && reviewHints.purchaseDate && (
+                <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                  {reviewHints.purchaseDate.hint}
+                </div>
+              )}
             </div>
             <div className="field">
               <label htmlFor="amount-inr">
-                Amount Paid (INR ₹) * <ConfidenceChip level={fieldConfidence.amountRupees} />
+                Amount Paid (INR ₹) *{' '}
+                <ConfidenceChip
+                  level={fieldConfidence.amountRupees}
+                  missing={hasScannedOcr && amountMinor <= 0}
+                />
               </label>
               <input
                 id="amount-inr"
@@ -1778,13 +2084,22 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                   setAmountRupees(e.target.value);
                 }}
               />
+              {hasScannedOcr && reviewHints.amountRupees && (
+                <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                  {reviewHints.amountRupees.hint}
+                </div>
+              )}
             </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 8 }}>
             <div className="field">
               <label htmlFor="store-name">
-                Store / Seller Name * <ConfidenceChip level={fieldConfidence.storeName} />
+                Store / Seller Name *{' '}
+                <ConfidenceChip
+                  level={fieldConfidence.storeName}
+                  missing={hasScannedOcr && !storeName.trim()}
+                />
               </label>
               <input
                 id="store-name"
@@ -1797,6 +2112,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                   setStoreName(e.target.value);
                 }}
               />
+              {hasScannedOcr && reviewHints.storeName && (
+                <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                  {reviewHints.storeName.hint}
+                </div>
+              )}
             </div>
             <div className="field">
               <label htmlFor="store-type">Channel</label>
@@ -1831,7 +2151,15 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
             <div className="field">
               <label htmlFor="seller-gstin">
-                Seller 15-Char GSTIN <ConfidenceChip level={fieldConfidence.sellerGstin} />
+                Seller 15-Char GSTIN{' '}
+                <ConfidenceChip
+                  level={
+                    gstinValidation.status === 'invalid_checksum' || gstinValidation.status === 'invalid_format'
+                      ? 'low'
+                      : fieldConfidence.sellerGstin
+                  }
+                  missing={hasScannedOcr && !sellerGstin.trim() && !isExempt}
+                />
               </label>
               <input
                 id="seller-gstin"
@@ -1844,6 +2172,22 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                   setSellerGstin(e.target.value.toUpperCase());
                 }}
               />
+              <div
+                data-testid="gstin-validation-status"
+                style={{
+                  fontSize: 11,
+                  marginTop: 3,
+                  fontWeight: gstinValidation.status === 'empty' ? 500 : 700,
+                  color:
+                    gstinValidation.status === 'valid'
+                      ? 'var(--ink-primary)'
+                      : gstinValidation.status === 'empty'
+                        ? 'var(--ink-secondary)'
+                        : '#b42318',
+                }}
+              >
+                {gstinValidation.message}
+              </div>
             </div>
           </div>
 

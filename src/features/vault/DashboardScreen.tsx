@@ -1,18 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
   Calendar,
   ChevronRight,
   FileText,
+  HardDriveDownload,
   Search,
   Settings,
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
-import type { Deadline, PurchaseRecord } from '../../db/types';
+import type { Deadline, PurchaseRecord, ReminderBackupState } from '../../db/types';
 import { formatDisplayDate, todayIstDateString } from '../../lib/date';
 import { formatInrFromPaise } from '../../lib/inr';
 import { getDeadlineUrgency } from '../deadlines/engine';
 import { buildDeadlinesIcs } from '../reminders/icsExporter';
+import type { BackupReminderStatus } from '../backup/storageSafety';
 import { scheduleToDeviceCalendar } from '../../lib/download';
 import { BillSafeLogo, GlassCard, StatusTag } from '../../components';
 import { t } from '../../i18n';
@@ -23,6 +26,12 @@ interface DashboardScreenProps {
   userName?: string;
   isOnline: boolean;
   noticeBannerText?: string;
+  remindersEnabled?: boolean;
+  reminderPermissionStatus?: ReminderBackupState['reminderPermissionStatus'];
+  backupReminder?: BackupReminderStatus | null;
+  onOpenReminderSetup?: () => void;
+  onOpenBackupSettings?: () => void;
+  onDismissBackupReminder?: () => void | Promise<void>;
   onAddBill: () => void;
   onSelectItem: (purchaseId: string) => void;
   onOpenVaultFilter: (filter: 'all' | 'expiring') => void;
@@ -35,6 +44,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   userName,
   isOnline,
   noticeBannerText,
+  remindersEnabled,
+  reminderPermissionStatus,
+  backupReminder,
+  onOpenReminderSetup,
+  onOpenBackupSettings,
+  onDismissBackupReminder,
   onAddBill,
   onSelectItem,
   onOpenVaultFilter,
@@ -141,6 +156,95 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {noticeBannerText && noticeBannerText.trim().length > 0 && (
         <GlassCard style={{ background: 'rgba(139, 92, 246, 0.12)' }}>
           <div style={{ fontSize: 13.5, fontWeight: 600 }}>{noticeBannerText}</div>
+        </GlassCard>
+      )}
+
+      {purchases.length > 0 &&
+        remindersEnabled !== false &&
+        (!reminderPermissionStatus ||
+          reminderPermissionStatus === 'unknown' ||
+          reminderPermissionStatus === 'denied') &&
+        onOpenReminderSetup && (
+          <GlassCard
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '12px 14px',
+              background: 'rgba(212, 242, 90, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+              <Bell size={18} color="var(--ink-primary)" style={{ flex: 'none' }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  Turn on offline warranty alerts
+                </div>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  Get warned 30, 7 &amp; 1 days before claims expire — or use Calendar fallback.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="pill-btn pill-btn-dark pill-btn-sm"
+              style={{ flex: 'none' }}
+              onClick={onOpenReminderSetup}
+            >
+              Turn On Alerts
+            </button>
+          </GlassCard>
+        )}
+
+      {backupReminder?.shouldRemind && (
+        <GlassCard
+          role="status"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '12px 14px',
+            background: 'rgba(255, 224, 130, 0.34)',
+            border: '1px solid rgba(180, 120, 0, 0.28)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+            <HardDriveDownload
+              size={18}
+              color="var(--ink-primary)"
+              style={{ flex: 'none', marginTop: 2 }}
+            />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                {backupReminder.neverBackedUp
+                  ? 'Back up your vault — no ZIP or Drive archive yet'
+                  : `Backup overdue (${backupReminder.daysSinceLastBackup} days since last archive)`}
+              </div>
+              <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                Export a local ZIP or save a manual Google Drive backup every 14 days so you never
+                lose receipts.
+              </div>
+            </div>
+          </div>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="pill-btn pill-btn-dark pill-btn-sm"
+              onClick={() => (onOpenBackupSettings ?? onOpenSettings)()}
+            >
+              Back Up Now
+            </button>
+            {onDismissBackupReminder && (
+              <button
+                type="button"
+                className="pill-btn pill-btn-sm"
+                onClick={() => onDismissBackupReminder()}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
         </GlassCard>
       )}
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { BillSafeDB } from '../src/db/schema';
 import type { Deadline, PurchaseRecord } from '../src/db/types';
@@ -6,7 +6,12 @@ import { buildDeadlinesIcs } from '../src/features/reminders/icsExporter';
 import { exportVaultToZip, importVaultFromZip } from '../src/features/backup/zipBackup';
 import { generateClaimKitPdf, generateEscalationKitPdf } from '../src/features/claims/pdfGenerator';
 import { buildResalePassportSummary, wrapFlattenedPassportPdf } from '../src/features/resale/resalePassport';
-import { shareOrDownloadBytes, triggerBlobDownload } from '../src/lib/download';
+import {
+  sanitizeExportFileName,
+  setNativeFileExportAdapterForTests,
+  shareOrDownloadBytes,
+  triggerBlobDownload,
+} from '../src/lib/download';
 
 const samplePurchase: PurchaseRecord = {
   id: 'p-pdf-1',
@@ -115,21 +120,30 @@ describe('Offline PDF, ICS, Redaction & ZIP Backup Services', () => {
     expect(doc.getPageCount()).toBe(1);
   });
 
-  it('routes exports and shares through Android BillSafeNative bridge when available', async () => {
-    const calls: Array<{ kind: string; fileName: string; mimeType: string }> = [];
-    (window as unknown as { BillSafeNative?: unknown }).BillSafeNative = {
-      saveFile: (_b64: string, fileName: string, mimeType: string) => {
-        calls.push({ kind: 'save', fileName, mimeType });
-        return true;
-      },
-      shareFile: (_b64: string, fileName: string, mimeType: string) => {
-        calls.push({ kind: 'share', fileName, mimeType });
-        return true;
-      },
-    };
+  it('routes exports and shares through Capacitor Filesystem and Share plugins on native', async () => {
+    const writes: Array<{ path: string; directory?: string; encoding?: string }> = [];
+    const shares: Array<{ title?: string; files?: string[] }> = [];
+
+    expect(sanitizeExportFileName('../../etc/passwd?')).toBe('passwd_');
+
+    setNativeFileExportAdapterForTests({
+      isNative: () => true,
+      writeFile: vi.fn(async (opts) => {
+        writes.push({
+          path: opts.path,
+          directory: opts.directory,
+          encoding: opts.encoding,
+        });
+        return { uri: `file:///data/user/0/in.billsafe.app/cache/${opts.path}` };
+      }),
+      share: vi.fn(async (opts) => {
+        shares.push({ title: opts.title, files: opts.files });
+        return { activityType: 'com.whatsapp' };
+      }),
+    });
 
     try {
-      triggerBlobDownload('BEGIN:VCALENDAR', 'deadlines.ics', 'text/calendar');
+      triggerBlobDownload('BEGIN:VCALENDAR', '../deadlines?.ics', 'text/calendar');
       const res = await shareOrDownloadBytes({
         bytes: new Uint8Array([37, 80, 68, 70]),
         fileName: 'claim.pdf',
@@ -137,12 +151,18 @@ describe('Offline PDF, ICS, Redaction & ZIP Backup Services', () => {
         title: 'Claim Kit',
       });
       expect(res).toBe('shared');
-      expect(calls).toEqual([
-        { kind: 'save', fileName: 'deadlines.ics', mimeType: 'text/calendar' },
-        { kind: 'share', fileName: 'claim.pdf', mimeType: 'application/pdf' },
+      expect(writes).toEqual([
+        { path: 'billsafe-exports/deadlines_.ics', directory: 'DOCUMENTS', encoding: 'utf8' },
+        { path: 'exports/claim.pdf', directory: 'CACHE', encoding: undefined },
+      ]);
+      expect(shares).toEqual([
+        {
+          title: 'Claim Kit',
+          files: ['file:///data/user/0/in.billsafe.app/cache/exports/claim.pdf'],
+        },
       ]);
     } finally {
-      delete (window as unknown as { BillSafeNative?: unknown }).BillSafeNative;
+      setNativeFileExportAdapterForTests(null);
     }
   });
 });

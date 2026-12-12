@@ -23,8 +23,11 @@ import { SettingsBackupScreen } from '../features/backup/SettingsBackupScreen';
 import { LoginScreen } from '../features/auth/LoginScreen';
 import { subscribeSupabaseAuth } from '../features/supabase/supabaseAuth';
 import {
+  enqueueUnsyncedLocalRecords,
+  runBidirectionalSync,
+} from '../features/supabase/syncEngine';
+import {
   backgroundSyncPurchaseToSupabase,
-  restoreVaultFromSupabase,
   subscribeToCloudVaultChanges,
 } from '../features/supabase/supabaseSync';
 import {
@@ -32,6 +35,27 @@ import {
   refreshSupabaseAppConfig,
   type BillSafeAppConfig,
 } from '../features/supabase/supabaseConfig';
+import { App as CapacitorApp } from '@capacitor/app';
+import {
+  APP_REMINDER_BUILD_VERSION,
+  rescheduleAllLocalReminders,
+} from '../features/reminders/notificationScheduler';
+import { NotificationPermissionModal } from '../features/reminders/NotificationPermissionModal';
+import {
+  computeBackupReminderStatus,
+  dismissBackupReminderForNow,
+  getOldestPurchaseCreatedAt,
+  requestPersistentStorage,
+} from '../features/backup/storageSafety';
+import {
+  hasAppLockCredentials,
+  shouldLockOnResume,
+} from '../features/security/appLock';
+import { AppLockGateModal } from '../features/security/AppLockGateModal';
+import {
+  CrashErrorBoundary,
+  syncCrashReportingPreference,
+} from '../features/telemetry/crashReporting';
 import { BottomNav, GlassBackdrop, GlassCard, StatusTag, type NavTabId } from '../components';
 
 type ActiveTab = 'shield' | 'vault' | 'capture' | 'claims' | 'settings';
@@ -93,7 +117,15 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
   const [supabaseUid, setSupabaseUid] = useState<string | null>(null);
   const [supabaseConfigVersion, setSupabaseConfigVersion] = useState(0);
   const [appConfig, setAppConfig] = useState<BillSafeAppConfig>(DEFAULT_APP_CONFIG);
+  const [showNotificationModal, setShowNotificationModal] = useState(false);
+  const [isVaultLocked, setIsVaultLocked] = useState(false);
   const autoRestoredUidRef = React.useRef<string | null>(null);
+  const startupRescheduledRef = React.useRef(false);
+  const startupLockCheckedRef = React.useRef(false);
+  const startupStorageRequestedRef = React.useRef(false);
+  const storageRequestedForUidRef = React.useRef<string | null>(null);
+  const backgroundedAtRef = React.useRef<number | null>(null);
+  const biometricPromptActiveRef = React.useRef(false);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -109,11 +141,11 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
         db.serviceLogs.toArray(),
         getOrCreateBackupState(db),
       ]);
-      setPurchases(p);
-      setDeadlines(d);
-      setAttachments(a);
-      setHandovers(h);
-      setServiceLogs(s);
+      setPurchases(p.filter((item) => !item.deletedAt));
+      setDeadlines(d.filter((item) => !item.deletedAt));
+      setAttachments(a.filter((item) => !item.deletedAt));
+      setHandovers(h.filter((item) => !item.deletedAt));
+      setServiceLogs(s.filter((item) => !item.deletedAt));
       setBackupState(b);
     } finally {
       setInitialLoading(false);
@@ -184,10 +216,16 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
       const nextUid = user?.uid ?? null;
       if (!nextUid) {
         autoRestoredUidRef.current = null;
+        storageRequestedForUidRef.current = null;
+      } else if (storageRequestedForUidRef.current !== nextUid) {
+        storageRequestedForUidRef.current = nextUid;
+        void requestPersistentStorage({ database: db })
+          .then(() => loadAll())
+          .catch(() => undefined);
       }
       setSupabaseUid(nextUid);
     });
-  }, [supabaseConfigVersion]);
+  }, [supabaseConfigVersion, loadAll]);
 
   useEffect(() => {
     let cancelled = false;
@@ -204,30 +242,59 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
   }, [supabaseConfigVersion]);
 
   useEffect(() => {
-    if (!supabaseUid || initialLoading || !appConfig.enableCloudVaultSync) return;
-    if (purchases.length > 0 || autoRestoredUidRef.current === supabaseUid) return;
+    if (!supabaseUid || initialLoading || !appConfig.enableCloudVaultSync || !isOnline) return;
+    if (autoRestoredUidRef.current === supabaseUid) return;
     autoRestoredUidRef.current = supabaseUid;
-    void restoreVaultFromSupabase(supabaseUid, {
-      includeAttachments: appConfig.enableStorageAttachmentSync,
-    })
-      .then((res) => {
-        if (
-          res.purchasesRestored > 0 ||
-          res.deadlinesRestored > 0 ||
-          res.handoversRestored > 0 ||
-          res.serviceLogsRestored > 0
-        ) {
-          return loadAll();
+    void (async () => {
+      try {
+        await enqueueUnsyncedLocalRecords(db);
+        const res = await runBidirectionalSync(supabaseUid, {
+          includeAttachments: appConfig.enableStorageAttachmentSync,
+        });
+        if (!res.skippedOffline && (res.pull.applied > 0 || res.push.pushed > 0)) {
+          await loadAll();
+          if (res.pull.applied > 0) {
+            void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
+          }
         }
-        return undefined;
-      })
-      .catch(() => {
-        // Non-fatal on offline start
-      });
+      } catch {
+        // Non-fatal on offline start; outbox keeps pending mutations queued
+      }
+    })();
   }, [
     supabaseUid,
     initialLoading,
-    purchases.length,
+    isOnline,
+    appConfig.enableCloudVaultSync,
+    appConfig.enableStorageAttachmentSync,
+    loadAll,
+  ]);
+
+  // Replay offline syncOutbox automatically whenever connectivity returns
+  useEffect(() => {
+    if (!isOnline || !supabaseUid || initialLoading || !appConfig.enableCloudVaultSync) return;
+    void (async () => {
+      try {
+        const pendingCount = await db.syncOutbox.count();
+        if (pendingCount === 0) return;
+        const res = await runBidirectionalSync(supabaseUid, {
+          includeAttachments: appConfig.enableStorageAttachmentSync,
+          forceRetry: true,
+        });
+        if (!res.skippedOffline && (res.pull.applied > 0 || res.push.pushed > 0)) {
+          await loadAll();
+          if (res.pull.applied > 0) {
+            void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Keep queued with backoff for next retry
+      }
+    })();
+  }, [
+    isOnline,
+    supabaseUid,
+    initialLoading,
     appConfig.enableCloudVaultSync,
     appConfig.enableStorageAttachmentSync,
     loadAll,
@@ -239,6 +306,7 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
     }
     return subscribeToCloudVaultChanges(supabaseUid, () => {
       void loadAll();
+      void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
     });
   }, [
     supabaseUid,
@@ -292,6 +360,123 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
     backupState.userName?.trim() && backupState.userPhone?.trim(),
   );
 
+  // Request persistent storage on first run
+  useEffect(() => {
+    if (initialLoading || startupStorageRequestedRef.current) return;
+    startupStorageRequestedRef.current = true;
+    if (!backupState.storageCheckedAt) {
+      void requestPersistentStorage({ database: db })
+        .then(() => loadAll())
+        .catch(() => undefined);
+    }
+  }, [initialLoading, backupState.storageCheckedAt, loadAll]);
+
+  // Enforce App Lock on cold launch when already enabled
+  useEffect(() => {
+    if (initialLoading || !isAuthenticated || startupLockCheckedRef.current) return;
+    startupLockCheckedRef.current = true;
+    if (hasAppLockCredentials(backupState)) {
+      setIsVaultLocked(true);
+    }
+  }, [initialLoading, isAuthenticated, backupState]);
+
+  // Lock on app resume after configurable background timeout (Capacitor + Web visibility)
+  useEffect(() => {
+    if (!isAuthenticated || !backupState.appLockEnabled || !hasAppLockCredentials(backupState)) {
+      backgroundedAtRef.current = null;
+      return undefined;
+    }
+
+    const handleBackground = () => {
+      if (biometricPromptActiveRef.current) return;
+      if (backgroundedAtRef.current === null) {
+        backgroundedAtRef.current = Date.now();
+      }
+    };
+
+    const handleForeground = () => {
+      if (biometricPromptActiveRef.current) {
+        backgroundedAtRef.current = null;
+        return;
+      }
+      const bgAt = backgroundedAtRef.current;
+      backgroundedAtRef.current = null;
+      if (
+        shouldLockOnResume({
+          appLockEnabled: backupState.appLockEnabled,
+          hasCredentialsConfigured: hasAppLockCredentials(backupState),
+          backgroundedAtMs: bgAt,
+          resumedAtMs: Date.now(),
+          timeoutSeconds: backupState.appLockTimeoutSeconds,
+        })
+      ) {
+        setIsVaultLocked(true);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleBackground();
+      } else if (document.visibilityState === 'visible') {
+        handleForeground();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    let cancelled = false;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        handleForeground();
+      } else {
+        handleBackground();
+      }
+    })
+      .then((handle) => {
+        if (cancelled) {
+          void handle.remove();
+        } else {
+          listenerHandle = handle;
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (listenerHandle) {
+        void listenerHandle.remove();
+      }
+    };
+  }, [isAuthenticated, backupState]);
+
+  // Reschedule local warranty & consumable reminders on startup and after app updates
+  useEffect(() => {
+    if (initialLoading || !isAuthenticated) return;
+    const appUpdated = backupState.lastRescheduledAppVersion !== APP_REMINDER_BUILD_VERSION;
+    if (startupRescheduledRef.current && !appUpdated) return;
+    startupRescheduledRef.current = true;
+    void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
+  }, [initialLoading, isAuthenticated, backupState.lastRescheduledAppVersion]);
+
+  // Strict opt-in crash reporting: only initialize Sentry when user enables it
+  useEffect(() => {
+    if (initialLoading) return;
+    void syncCrashReportingPreference({
+      enabled: Boolean(backupState.crashReportingEnabled),
+    }).catch(() => undefined);
+  }, [initialLoading, backupState.crashReportingEnabled]);
+
+  const backupReminder = React.useMemo(
+    () =>
+      computeBackupReminderStatus({
+        backupState,
+        purchaseCount: purchases.length,
+        oldestPurchaseCreatedAt: getOldestPurchaseCreatedAt(purchases),
+      }),
+    [backupState, purchases],
+  );
+
   const viewKey = showLanding
     ? 'landing'
     : initialLoading
@@ -306,17 +491,20 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
 
   if (showLanding) {
     return (
-      <div className="app-frame">
-        <SplashLandingScreen
-          autoAdvanceMs={landingDurationMs}
-          onComplete={() => setShowLanding(false)}
-        />
-      </div>
+      <CrashErrorBoundary>
+        <div className="app-frame">
+          <SplashLandingScreen
+            autoAdvanceMs={landingDurationMs}
+            onComplete={() => setShowLanding(false)}
+          />
+        </div>
+      </CrashErrorBoundary>
     );
   }
 
   return (
-    <div className="app-frame">
+    <CrashErrorBoundary>
+      <div className="app-frame">
       <GlassBackdrop />
 
       <main className="app-main">
@@ -337,6 +525,7 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
               initialPhone={backupState.userPhone}
               onLoggedIn={async (updatedState) => {
                 setBackupState(updatedState);
+                await requestPersistentStorage({ database: db }).catch(() => undefined);
                 await loadAll();
               }}
             />
@@ -390,6 +579,15 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
               userName={backupState.userName}
               isOnline={isOnline}
               noticeBannerText={appConfig.appNoticeBannerText}
+              remindersEnabled={backupState.remindersEnabled}
+              reminderPermissionStatus={backupState.reminderPermissionStatus}
+              backupReminder={backupReminder}
+              onOpenReminderSetup={() => setShowNotificationModal(true)}
+              onOpenBackupSettings={() => setTab('settings')}
+              onDismissBackupReminder={async () => {
+                await dismissBackupReminderForNow(db);
+                await loadAll();
+              }}
               onAddBill={() => setTab('capture')}
               onSelectItem={(id) => openItem(id, 'overview')}
               onOpenVaultFilter={(filter) => {
@@ -480,14 +678,42 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
               enableStorageAttachmentSync={appConfig.enableStorageAttachmentSync}
               onStateChanged={loadAll}
               onBack={() => setTab('shield')}
+              onOpenNotificationPermission={() => setShowNotificationModal(true)}
+              onLockNow={() => setIsVaultLocked(true)}
             />
           )}
         </div>
       </main>
 
       {isAuthenticated && !initialLoading && (
+        <NotificationPermissionModal
+          open={showNotificationModal}
+          leadDays={backupState.reminderLeadDays}
+          onClose={() => setShowNotificationModal(false)}
+          onCompleted={async () => {
+            await loadAll();
+          }}
+        />
+      )}
+
+      {isAuthenticated && !initialLoading && (
+        <AppLockGateModal
+          open={isVaultLocked && hasAppLockCredentials(backupState)}
+          backupState={backupState}
+          onUnlock={() => {
+            backgroundedAtRef.current = null;
+            setIsVaultLocked(false);
+          }}
+          onBiometricPromptActive={(active) => {
+            biometricPromptActiveRef.current = active;
+          }}
+        />
+      )}
+
+      {isAuthenticated && !initialLoading && (
         <BottomNav active={navActive} onNavigate={handleNav} />
       )}
-    </div>
+      </div>
+    </CrashErrorBoundary>
   );
 };

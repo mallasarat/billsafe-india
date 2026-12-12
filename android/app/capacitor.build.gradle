@@ -8,7 +8,12 @@ android {
 }
 
 dependencies {
-
+    implementation project(':capacitor-app')
+    implementation project(':capacitor-filesystem')
+    implementation project(':capacitor-local-notifications')
+    implementation project(':capacitor-share')
+    implementation project(':capgo-capacitor-native-biometric')
+    implementation project(':sentry-capacitor')
 
 }
 

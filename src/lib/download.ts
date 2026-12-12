@@ -1,14 +1,31 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+
 interface BillSafeNativeBridge {
-  shareFile?: (
-    base64Data: string,
-    fileName: string,
-    mimeType: string,
-    title: string,
-    text: string,
-  ) => boolean;
-  saveFile?: (base64Data: string, fileName: string, mimeType: string) => boolean;
   scheduleCalendarEvent?: (title: string, description: string, dateIso: string) => boolean;
   sendFeedbackGmail?: (toEmail: string, subject: string, body: string) => boolean;
+  openBatteryOptimizationSettings?: () => boolean;
+}
+
+export interface NativeFileExportAdapter {
+  isNative: () => boolean;
+  writeFile: typeof Filesystem.writeFile;
+  share: typeof Share.share;
+}
+
+const defaultNativeFileAdapter: NativeFileExportAdapter = {
+  isNative: () => Capacitor.isNativePlatform(),
+  writeFile: (options) => Filesystem.writeFile(options),
+  share: (options) => Share.share(options),
+};
+
+let activeNativeFileAdapter: NativeFileExportAdapter = defaultNativeFileAdapter;
+
+export function setNativeFileExportAdapterForTests(
+  adapter: NativeFileExportAdapter | null,
+): void {
+  activeNativeFileAdapter = adapter ?? defaultNativeFileAdapter;
 }
 
 function getNativeBridge(): BillSafeNativeBridge | undefined {
@@ -16,9 +33,10 @@ function getNativeBridge(): BillSafeNativeBridge | undefined {
   return (window as unknown as { BillSafeNative?: BillSafeNativeBridge }).BillSafeNative;
 }
 
-function dataToUint8Array(data: Uint8Array | string): Uint8Array {
-  if (typeof data !== 'string') return data;
-  return new TextEncoder().encode(data);
+export function sanitizeExportFileName(rawName: string): string {
+  const base = rawName.split(/[/\\]/).pop() ?? '';
+  const cleaned = base.trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
+  return cleaned.length > 0 ? cleaned.slice(0, 120) : 'billsafe-export';
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -31,15 +49,11 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function triggerBlobDownload(data: Uint8Array | string, fileName: string, mimeType: string): void {
-  const nativeBridge = getNativeBridge();
-  if (nativeBridge?.saveFile) {
-    const bytes = dataToUint8Array(data);
-    if (nativeBridge.saveFile(uint8ToBase64(bytes), fileName, mimeType)) {
-      return;
-    }
-  }
-
+function triggerWebBlobDownload(
+  data: Uint8Array | string,
+  fileName: string,
+  mimeType: string,
+): void {
   let blobPart: BlobPart;
   if (typeof data === 'string') {
     blobPart = data;
@@ -59,6 +73,62 @@ export function triggerBlobDownload(data: Uint8Array | string, fileName: string,
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function saveViaCapacitorPlugins(
+  data: Uint8Array | string,
+  fileName: string,
+): Promise<boolean> {
+  const safeName = sanitizeExportFileName(fileName);
+  const encoded = typeof data === 'string' ? data : uint8ToBase64(data);
+  const encoding = typeof data === 'string' ? Encoding.UTF8 : undefined;
+
+  try {
+    await activeNativeFileAdapter.writeFile({
+      path: `billsafe-exports/${safeName}`,
+      data: encoded,
+      directory: Directory.Documents,
+      encoding,
+      recursive: true,
+    });
+    return true;
+  } catch {
+    // Fallback to Cache + native Share sheet when scoped storage restricts Documents
+    try {
+      const cached = await activeNativeFileAdapter.writeFile({
+        path: `exports/${safeName}`,
+        data: encoded,
+        directory: Directory.Cache,
+        encoding,
+        recursive: true,
+      });
+      await activeNativeFileAdapter.share({
+        title: safeName,
+        files: [cached.uri],
+        dialogTitle: `Save ${safeName}`,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function triggerBlobDownload(
+  data: Uint8Array | string,
+  fileName: string,
+  mimeType: string,
+): void {
+  if (activeNativeFileAdapter.isNative()) {
+    void saveViaCapacitorPlugins(data, fileName).then((saved) => {
+      if (!saved && typeof document !== 'undefined') {
+        triggerWebBlobDownload(data, fileName, mimeType);
+      }
+    });
+    return;
+  }
+
+  triggerWebBlobDownload(data, fileName, mimeType);
+}
+
 export async function shareOrDownloadBytes(options: {
   bytes: Uint8Array;
   fileName: string;
@@ -66,16 +136,29 @@ export async function shareOrDownloadBytes(options: {
   title: string;
   text?: string;
 }): Promise<'shared' | 'downloaded'> {
-  const nativeBridge = getNativeBridge();
-  if (nativeBridge?.shareFile) {
-    const ok = nativeBridge.shareFile(
-      uint8ToBase64(options.bytes),
-      options.fileName,
-      options.mimeType,
-      options.title,
-      options.text || '',
-    );
-    if (ok) return 'shared';
+  if (activeNativeFileAdapter.isNative()) {
+    const safeName = sanitizeExportFileName(options.fileName);
+    try {
+      const written = await activeNativeFileAdapter.writeFile({
+        path: `exports/${safeName}`,
+        data: uint8ToBase64(options.bytes),
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      await activeNativeFileAdapter.share({
+        title: options.title,
+        text: options.text,
+        files: [written.uri],
+        dialogTitle: options.title,
+      });
+      return 'shared';
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/cancel/i.test(msg)) {
+        return 'shared';
+      }
+      // Fall through to web share / download on unexpected plugin failure
+    }
   }
 
   const ab = new ArrayBuffer(options.bytes.byteLength);
@@ -100,7 +183,7 @@ export async function shareOrDownloadBytes(options: {
     }
   }
 
-  triggerBlobDownload(options.bytes, options.fileName, options.mimeType);
+  triggerWebBlobDownload(options.bytes, options.fileName, options.mimeType);
   return 'downloaded';
 }
 
@@ -181,6 +264,14 @@ export function sendFeedbackViaGmail(request: GmailFeedbackRequest): 'native' | 
   }
 
   return 'mailto';
+}
+
+export function openBatteryOptimizationSettings(): boolean {
+  const nativeBridge = getNativeBridge();
+  if (nativeBridge?.openBatteryOptimizationSettings) {
+    return nativeBridge.openBatteryOptimizationSettings();
+  }
+  return false;
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

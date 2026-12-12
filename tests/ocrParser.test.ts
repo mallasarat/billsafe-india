@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { computeGstinCheckDigit } from '../src/features/pakkabill/validator';
 import {
+  assessGstinInput,
   cleanOcrText,
   extractTextFromPdfBuffer,
   parseIndianInvoiceText,
@@ -9,6 +10,7 @@ import {
 import { runDocumentOcr } from '../src/features/capture/ocrRunner';
 
 const VALID_GSTIN = `27AAACR5055K1Z${computeGstinCheckDigit('27AAACR5055K1Z')}`;
+const SECOND_VALID_GSTIN = `07AAACP0222E1Z${computeGstinCheckDigit('07AAACP0222E1Z')}`;
 
 describe('M3 OCR, Barcode & Digital PDF Extraction', () => {
   it('parses Indian GST Tax Invoice text with confidence scores', () => {
@@ -40,6 +42,8 @@ describe('M3 OCR, Barcode & Digital PDF Extraction', () => {
     expect(res.hasTaxMention).toBe(true);
     expect(res.lifecycle.modelNumber).toBe('LS-Q18YNZA');
     expect(res.lifecycle.serialOrImei).toBe('408KMPV09123');
+    expect(res.gstinValidation.status).toBe('valid');
+    expect(res.confidenceHints.sellerGstin.confidence).toBe('high');
   });
 
   it('parses online Amazon invoice and 15-digit IMEI barcode fallback', () => {
@@ -164,5 +168,85 @@ describe('M3 OCR, Barcode & Digital PDF Extraction', () => {
     const res = parseIndianInvoiceText('');
     expect(res.hasTaxMention).toBe(false);
     expect(res.barcodes).toEqual([]);
+    expect(res.confidenceHints.storeName.confidence).toBe('missing');
+    expect(res.confidenceHints.purchaseDate.confidence).toBe('missing');
+    expect(res.confidenceHints.amountRupees.confidence).toBe('missing');
+    expect(res.confidenceHints.sellerGstin.confidence).toBe('missing');
+  });
+});
+
+describe('Sample OCR Text Fixtures (Thermal, Bilingual Hindi, Invalid GSTIN)', () => {
+  it('parses a faded thermal POS receipt fixture without GSTIN and marks missing GSTIN hint', () => {
+    const thermalFixture = `
+      GUPTA APPLIANCES RETAIL
+      CASH MEMO
+      Bill No: CM-4412   Dt: 09/O2/26
+      Philips Mixer Grinder 750W    1   3,450.00
+      Sub Total                      3,450.00
+      NET AMT                       R5. 3,450.OO
+      CASH RECEIVED
+      Thank you visit again
+    `;
+
+    const res = parseIndianInvoiceText(thermalFixture, { ocrConfidence: 64 });
+    expect(res.storeName?.value).toBe('GUPTA APPLIANCES RETAIL');
+    expect(res.storeName?.confidence).toBe('low');
+    expect(res.purchaseDate?.value).toBe('2026-02-09');
+    expect(res.amountRupees?.value).toBe('3450');
+    expect(res.invoiceNumber?.value).toBe('CM-4412');
+    expect(res.brandName?.value).toBe('Philips');
+    expect(res.paymentMode?.value).toBe('CASH');
+    expect(res.sellerGstin).toBeUndefined();
+    expect(res.confidenceHints.sellerGstin.confidence).toBe('missing');
+    expect(res.confidenceHints.storeName.confidence).toBe('low');
+  });
+
+  it('parses a bilingual Hindi + English receipt fixture with Devanagari numerals and labels', () => {
+    const hindiFixture = `
+      विक्रेता: रिलायंस डिजिटल
+      जीएसटीआईएन: ${SECOND_VALID_GSTIN}
+      बिल संख्या: RD-HIN-901
+      बिल दिनांक: १९/०७/२०२६
+      Product: Samsung 324L Refrigerator
+      कुल राशि: रु. ३२,९९०.००
+      भुगतान: यूपीआई
+    `;
+
+    const res = parseIndianInvoiceText(hindiFixture, { ocrConfidence: 84 });
+    expect(res.storeName?.value).toBe('Reliance Digital');
+    expect(res.sellerGstin?.value).toBe(SECOND_VALID_GSTIN);
+    expect(res.gstinValidation.status).toBe('valid');
+    expect(res.invoiceNumber?.value).toBe('RD-HIN-901');
+    expect(res.purchaseDate?.value).toBe('2026-07-19');
+    expect(res.amountRupees?.value).toBe('32990');
+    expect(res.paymentMode?.value).toBe('UPI');
+    expect(res.brandName?.value).toBe('Samsung');
+  });
+
+  it('flags invalid GSTIN checksum locally with low confidence and provides format vs checksum feedback', () => {
+    const validCheckDigit = computeGstinCheckDigit('27AAACR5055K1Z');
+    const badCheckDigit = validCheckDigit === '0' ? '1' : '0';
+    const badChecksumGstin = `27AAACR5055K1Z${badCheckDigit}`;
+
+    const invoiceWithBadGstin = `
+      TAX INVOICE
+      Sold By: Vijay Sales
+      GSTIN: ${badChecksumGstin}
+      Invoice No: VS-119
+      Date: 20/09/2026
+      Grand Total: Rs. 18,400.00
+    `;
+
+    const res = parseIndianInvoiceText(invoiceWithBadGstin, { ocrConfidence: 88 });
+    expect(res.sellerGstin).toEqual({ value: badChecksumGstin, confidence: 'low' });
+    expect(res.gstinValidation.status).toBe('invalid_checksum');
+    expect(res.gstinValidation.validFormat).toBe(true);
+    expect(res.gstinValidation.validChecksum).toBe(false);
+    expect(res.confidenceHints.sellerGstin.confidence).toBe('low');
+    expect(res.confidenceHints.sellerGstin.hint).toMatch(/checksum/i);
+
+    expect(assessGstinInput('27AAACR').status).toBe('invalid_format');
+    expect(assessGstinInput(VALID_GSTIN).status).toBe('valid');
+    expect(assessGstinInput('').status).toBe('empty');
   });
 });

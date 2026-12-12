@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  Bell,
+  Calendar,
   Cloud,
   CloudDownload,
   CloudUpload,
   Download,
+  HardDrive,
+  Lock,
   LogOut,
   Mail,
   Settings2,
@@ -16,10 +21,10 @@ import { db, getOrCreateBackupState, wipeAllLocalData } from '../../db/schema';
 import type { ReminderBackupState } from '../../db/types';
 import { exportVaultToZip, importVaultFromZip } from './zipBackup';
 import {
+  backupVaultToGoogleDrive,
   isGoogleDriveConfigured,
   requestGoogleDriveToken,
-  restoreVaultFromGoogleDrive,
-  syncVaultToGoogleDrive,
+  restoreManualBackupFromGoogleDrive,
 } from './googleDriveSync';
 import {
   clearRuntimeSupabaseConfig,
@@ -49,7 +54,39 @@ import {
   type CloudVaultSummary,
 } from '../supabase/supabaseSync';
 import { formatInrFromPaise } from '../../lib/inr';
-import { sendFeedbackViaGmail, triggerBlobDownload } from '../../lib/download';
+import {
+  openBatteryOptimizationSettings,
+  sendFeedbackViaGmail,
+  triggerBlobDownload,
+} from '../../lib/download';
+import {
+  AVAILABLE_LEAD_DAY_OPTIONS,
+  normalizeLeadDays,
+  rescheduleAllLocalReminders,
+  triggerCalendarFallbackForDeadlines,
+  type LocalNotificationsAdapter,
+} from '../reminders/notificationScheduler';
+import { NotificationPermissionModal } from '../reminders/NotificationPermissionModal';
+import {
+  inspectStorageStatus,
+  requestPersistentStorage,
+  type StorageManagerAdapter,
+  type StorageStatusSnapshot,
+} from './storageSafety';
+import {
+  APP_LOCK_TIMEOUT_OPTIONS,
+  checkBiometricCapability,
+  configureAppLock,
+  disableAppLock,
+  hasAppLockCredentials,
+  isValidAppLockPin,
+  type BiometricAdapter,
+  type BiometricCapability,
+} from '../security/appLock';
+import {
+  getConfiguredSentryDsn,
+  syncCrashReportingPreference,
+} from '../telemetry/crashReporting';
 import { BackHeader, GlassCard, StatusTag } from '../../components';
 import { t } from '../../i18n';
 
@@ -59,6 +96,11 @@ interface SettingsBackupScreenProps {
   enableStorageAttachmentSync?: boolean;
   onStateChanged: () => void | Promise<void>;
   onBack?: () => void;
+  onOpenNotificationPermission?: () => void;
+  onLockNow?: () => void;
+  notificationAdapter?: LocalNotificationsAdapter;
+  storageAdapter?: StorageManagerAdapter;
+  biometricAdapter?: BiometricAdapter;
 }
 
 const DEFAULT_FEEDBACK_GMAIL =
@@ -86,9 +128,26 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
   enableStorageAttachmentSync = true,
   onStateChanged,
   onBack,
+  onOpenNotificationPermission,
+  onLockNow,
+  notificationAdapter,
+  storageAdapter,
+  biometricAdapter,
 }) => {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showInternalNotifModal, setShowInternalNotifModal] = useState(false);
+  const [storageStatus, setStorageStatus] = useState<StorageStatusSnapshot | null>(null);
+  const [biometricCap, setBiometricCap] = useState<BiometricCapability | null>(null);
+  const [showPinSetup, setShowPinSetup] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinConfirmDraft, setPinConfirmDraft] = useState('');
+  const [pendingLockMode, setPendingLockMode] = useState<'pin' | 'biometric'>(
+    backupState.appLockMode ?? 'pin',
+  );
+  const [pendingLockTimeout, setPendingLockTimeout] = useState<number>(
+    backupState.appLockTimeoutSeconds ?? 60,
+  );
 
   const [supabaseReady, setSupabaseReady] = useState<boolean>(() => isSupabaseConfigured());
   const [showConfigForm, setShowConfigForm] = useState<boolean>(() => !isSupabaseConfigured());
@@ -116,7 +175,27 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
   useEffect(() => {
     setProfileName(backupState.userName ?? '');
     setProfilePhone(backupState.userPhone ?? '');
-  }, [backupState.userName, backupState.userPhone]);
+    setPendingLockMode(backupState.appLockMode ?? 'pin');
+    setPendingLockTimeout(backupState.appLockTimeoutSeconds ?? 60);
+  }, [
+    backupState.userName,
+    backupState.userPhone,
+    backupState.appLockMode,
+    backupState.appLockTimeoutSeconds,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void inspectStorageStatus(storageAdapter).then((snap) => {
+      if (!cancelled) setStorageStatus(snap);
+    });
+    void checkBiometricCapability(biometricAdapter).then((cap) => {
+      if (!cancelled) setBiometricCap(cap);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageAdapter, biometricAdapter, backupState.storageCheckedAt]);
 
   useEffect(() => {
     if (!supabaseReady) {
@@ -327,6 +406,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
       const zipBytes = await exportVaultToZip(db);
       triggerBlobDownload(zipBytes, 'billsafe-backup.zip', 'application/zip');
       setStatusMessage('Local ZIP backup exported with all bills, Job Cards, and photos.');
+      await onStateChanged();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'ZIP export failed');
     } finally {
@@ -337,12 +417,24 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
   const handleImportZip = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
+    const activeCount = await db.purchases.filter((p) => !p.deletedAt).count();
+    if (
+      activeCount > 0 &&
+      !window.confirm(
+        'Supabase is your live sync source of truth. Manual ZIP restore will merge archived items without overwriting newer live records. Continue?',
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const res = await importVaultFromZip(bytes, db);
+      const res = await importVaultFromZip(bytes, db, { mode: 'merge' });
+      await rescheduleAllLocalReminders({ database: db, adapter: notificationAdapter }).catch(
+        () => undefined,
+      );
       setStatusMessage(
-        `Restored ${res.purchasesRestored} purchases and ${res.attachmentsRestored} attachments.`,
+        `Restored ${res.purchasesRestored} purchases and ${res.attachmentsRestored} attachments${res.skippedOlder > 0 ? ` (${res.skippedOlder} older snapshot record(s) kept at newer live version)` : ''}.`,
       );
       await onStateChanged();
     } catch (err) {
@@ -352,26 +444,40 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
     }
   };
 
-  const handleDriveSync = async () => {
+  const handleDriveBackup = async () => {
     setBusy(true);
     try {
       const token = await requestGoogleDriveToken();
-      const res = await syncVaultToGoogleDrive(token);
+      const res = await backupVaultToGoogleDrive(token);
       setStatusMessage(res.message);
       await onStateChanged();
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Google Drive sync error');
+      setStatusMessage(err instanceof Error ? err.message : 'Google Drive backup error');
     } finally {
       setBusy(false);
     }
   };
 
   const handleDriveRestore = async () => {
+    const activeCount = await db.purchases.filter((p) => !p.deletedAt).count();
+    if (
+      activeCount > 0 &&
+      !window.confirm(
+        'Supabase is your live sync source of truth. Manual Drive restore will merge archived items without overwriting newer live records. Continue?',
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       const token = await requestGoogleDriveToken();
-      const restoredCount = await restoreVaultFromGoogleDrive(token);
-      setStatusMessage(`Restored ${restoredCount} items from Google Drive.`);
+      const res = await restoreManualBackupFromGoogleDrive(token);
+      await rescheduleAllLocalReminders({ database: db, adapter: notificationAdapter }).catch(
+        () => undefined,
+      );
+      setStatusMessage(
+        `Restored ${res.purchasesRestored} items and ${res.attachmentsRestored} attachments from Google Drive manual backup.`,
+      );
       await onStateChanged();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Google Drive restore error');
@@ -476,7 +582,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
       (window as unknown as { BillSafeNative?: { sendFeedbackGmail?: unknown } }).BillSafeNative
         ?.sendFeedbackGmail,
     );
-    const totalItems = await db.purchases.count().catch(() => 0);
+    const totalItems = await db.purchases.filter((p) => !p.deletedAt).count().catch(() => 0);
 
     const subject = `[BillSafe Feedback] ${feedbackCategory}`;
     const bodyLines = [
@@ -510,6 +616,307 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         ? `Opening Gmail to send your problem report to ${targetEmail}.`
         : `Opening Gmail compose for ${targetEmail}.`,
     );
+  };
+
+  const remindersEnabled = backupState.remindersEnabled !== false;
+  const consumableNudgesEnabled = backupState.consumableNudgesEnabled !== false;
+  const activeLeadDays = normalizeLeadDays(backupState.reminderLeadDays);
+  const permStatus = backupState.reminderPermissionStatus ?? 'unknown';
+
+  const handleToggleRemindersEnabled = async () => {
+    setBusy(true);
+    try {
+      const latest = await getOrCreateBackupState(db);
+      const nextEnabled = !(latest.remindersEnabled !== false);
+      await db.reminderBackupState.put({
+        ...latest,
+        remindersEnabled: nextEnabled,
+      });
+      const res = await rescheduleAllLocalReminders({
+        database: db,
+        adapter: notificationAdapter,
+      });
+      if (!nextEnabled) {
+        setStatusMessage('Local warranty & service reminders paused.');
+      } else if (res.status === 'permission_required') {
+        setStatusMessage(
+          'Reminders turned on — grant notification permission or use Calendar fallback below.',
+        );
+      } else {
+        setStatusMessage(
+          `Reminders active — ${res.scheduledCount} local alert(s) scheduled.`,
+        );
+      }
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleConsumableNudges = async () => {
+    setBusy(true);
+    try {
+      const latest = await getOrCreateBackupState(db);
+      const nextValue = !(latest.consumableNudgesEnabled !== false);
+      await db.reminderBackupState.put({
+        ...latest,
+        consumableNudgesEnabled: nextValue,
+      });
+      const res = await rescheduleAllLocalReminders({
+        database: db,
+        adapter: notificationAdapter,
+      });
+      setStatusMessage(
+        nextValue
+          ? `Consumable & service reorder nudges enabled (${res.scheduledCount} total alerts scheduled).`
+          : 'Consumable & service reorder nudges disabled.',
+      );
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleLeadDay = async (day: number) => {
+    const currentlySelected = activeLeadDays.includes(day);
+    if (currentlySelected && activeLeadDays.length <= 1) {
+      setStatusMessage('Keep at least one reminder lead time selected.');
+      return;
+    }
+    const nextLeads = currentlySelected
+      ? activeLeadDays.filter((d) => d !== day)
+      : [...activeLeadDays, day].sort((a, b) => b - a);
+    setBusy(true);
+    try {
+      const latest = await getOrCreateBackupState(db);
+      await db.reminderBackupState.put({
+        ...latest,
+        reminderLeadDays: nextLeads,
+      });
+      const res = await rescheduleAllLocalReminders({
+        database: db,
+        adapter: notificationAdapter,
+      });
+      setStatusMessage(
+        `Reminder lead times updated (${nextLeads.map((d) => `${d}d`).join(', ')}) · ${res.scheduledCount} alert(s) scheduled.`,
+      );
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCalendarFallbackExport = async () => {
+    setBusy(true);
+    try {
+      const [purchases, deadlines] = await Promise.all([
+        db.purchases.toArray(),
+        db.deadlines.toArray(),
+      ]);
+      const mode = triggerCalendarFallbackForDeadlines(purchases, deadlines);
+      setStatusMessage(
+        mode === 'none'
+          ? 'No active deadlines yet — add a purchase first to export calendar reminders.'
+          : mode === 'ics'
+            ? 'Exported billsafe-deadlines.ics to your device as a calendar reminder fallback.'
+            : 'Opened your Calendar to save your upcoming deadline.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenBatterySettings = () => {
+    const opened = openBatteryOptimizationSettings();
+    setStatusMessage(
+      opened
+        ? 'Opened Android battery optimization settings — set BillSafe to Unrestricted so alerts fire reliably.'
+        : 'On Android devices, open Settings -> Apps -> BillSafe -> Battery -> Unrestricted to prevent missed alerts.',
+    );
+  };
+
+  const keepOriginalImages = Boolean(backupState.keepOriginalImages);
+  const appLockEnabled = Boolean(backupState.appLockEnabled) && hasAppLockCredentials(backupState);
+  const crashReportingEnabled = Boolean(backupState.crashReportingEnabled);
+  const sentryDsnConfigured = Boolean(getConfiguredSentryDsn());
+
+  const handleToggleCrashReporting = async () => {
+    setBusy(true);
+    try {
+      const latest = await getOrCreateBackupState(db);
+      const nextEnabled = !latest.crashReportingEnabled;
+      await db.reminderBackupState.put({
+        ...latest,
+        crashReportingEnabled: nextEnabled,
+      });
+      const syncResult = await syncCrashReportingPreference({
+        enabled: nextEnabled,
+      });
+      if (!nextEnabled) {
+        setStatusMessage('Anonymous crash reporting disabled.');
+      } else if (syncResult.reason === 'missing_dsn') {
+        setStatusMessage(
+          'Crash reporting opt-in saved (no VITE_SENTRY_DSN configured in this build, so nothing is transmitted).',
+        );
+      } else {
+        setStatusMessage(
+          'Anonymous crash reporting enabled (PII, receipt images, GSTINs & personal data scrubbed).',
+        );
+      }
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRequestPersistentStorage = async () => {
+    setBusy(true);
+    try {
+      const snap = await requestPersistentStorage({
+        database: db,
+        storageAdapter,
+      });
+      setStorageStatus(snap);
+      if (!snap.supported) {
+        setStatusMessage(
+          'Persistent Storage API is unavailable in this environment; keep regular ZIP backups.',
+        );
+      } else if (snap.persisted) {
+        setStatusMessage(
+          'Persistent storage granted — IndexedDB vault is protected from automatic eviction.',
+        );
+      } else {
+        setStatusMessage(
+          'Browser kept best-effort storage for now. Export ZIP backups or install BillSafe as an app.',
+        );
+      }
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleKeepOriginalImages = async () => {
+    setBusy(true);
+    try {
+      const latest = await getOrCreateBackupState(db);
+      const next = !latest.keepOriginalImages;
+      await db.reminderBackupState.put({
+        ...latest,
+        keepOriginalImages: next,
+      });
+      setStatusMessage(
+        next
+          ? 'Retaining original uncompressed receipt photos on save & cloud upload.'
+          : 'Client-side compression active (max 1600px JPEG 82%) before saving & cloud upload.',
+      );
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleAppLock = async () => {
+    if (appLockEnabled) {
+      setBusy(true);
+      try {
+        await disableAppLock(db);
+        setShowPinSetup(false);
+        setPinDraft('');
+        setPinConfirmDraft('');
+        setStatusMessage('App Lock turned off.');
+        await onStateChanged();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (backupState.appLockPinHash && backupState.appLockPinSalt) {
+      setBusy(true);
+      try {
+        await configureAppLock({
+          database: db,
+          mode: pendingLockMode,
+          timeoutSeconds: pendingLockTimeout,
+        });
+        setStatusMessage('App Lock enabled.');
+        await onStateChanged();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    setShowPinSetup(true);
+  };
+
+  const handleSaveAppLockPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidAppLockPin(pinDraft)) {
+      setStatusMessage('App Lock PIN must be 4 to 8 numeric digits.');
+      return;
+    }
+    if (pinDraft.trim() !== pinConfirmDraft.trim()) {
+      setStatusMessage('PIN confirmation does not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await configureAppLock({
+        database: db,
+        pin: pinDraft,
+        mode: pendingLockMode,
+        timeoutSeconds: pendingLockTimeout,
+      });
+      setPinDraft('');
+      setPinConfirmDraft('');
+      setShowPinSetup(false);
+      setStatusMessage(
+        pendingLockMode === 'biometric'
+          ? 'App Lock enabled with salted PIN hash & biometric unlock.'
+          : 'App Lock enabled with salted PIN hash.',
+      );
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeAppLockMode = async (mode: 'pin' | 'biometric') => {
+    setPendingLockMode(mode);
+    if (!appLockEnabled) return;
+    setBusy(true);
+    try {
+      await configureAppLock({
+        database: db,
+        mode,
+        timeoutSeconds: pendingLockTimeout,
+      });
+      setStatusMessage(
+        mode === 'biometric'
+          ? 'App Lock updated to Biometric + PIN fallback.'
+          : 'App Lock updated to PIN only.',
+      );
+      await onStateChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeAppLockTimeout = async (seconds: number) => {
+    setPendingLockTimeout(seconds);
+    const latest = await getOrCreateBackupState(db);
+    await db.reminderBackupState.put({
+      ...latest,
+      appLockTimeoutSeconds: seconds,
+    });
+    setStatusMessage(
+      seconds === 0
+        ? 'App Lock set to lock immediately on resume.'
+        : `App Lock resume timeout set to ${seconds} seconds.`,
+    );
+    await onStateChanged();
   };
 
   return (
@@ -590,6 +997,170 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         )}
       </GlassCard>
 
+      {/* Warranty & Consumable Local Notifications */}
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Bell size={17} color="var(--ink-primary)" />
+            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
+              Warranty &amp; Reorder Reminders
+            </div>
+          </div>
+          <StatusTag
+            tone={
+              !remindersEnabled
+                ? 'amber'
+                : permStatus === 'granted'
+                  ? 'mint'
+                  : permStatus === 'calendar_fallback'
+                    ? 'lavender'
+                    : permStatus === 'denied'
+                      ? 'coral'
+                      : 'amber'
+            }
+          >
+            {!remindersEnabled
+              ? 'Paused'
+              : permStatus === 'granted'
+                ? 'Active'
+                : permStatus === 'calendar_fallback'
+                  ? 'Calendar Fallback'
+                  : permStatus === 'denied'
+                    ? 'Denied'
+                    : 'Setup Needed'}
+          </StatusTag>
+        </div>
+
+        <div className="muted">
+          Offline alerts before warranty expiry and nudges for RO filters, AC service, and renewals.
+        </div>
+
+        <div className="row-between" style={{ gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Local Warranty &amp; Expiry Alerts
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              Automatically rescheduled when bills change or after app updates
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={remindersEnabled}
+            aria-label="Enable local warranty and expiry alerts"
+            className="glass-switch"
+            disabled={busy}
+            onClick={handleToggleRemindersEnabled}
+          >
+            <span className="glass-switch-knob" />
+          </button>
+        </div>
+
+        <div className="row-between" style={{ gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Consumable &amp; Service Reorder Nudges
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              Remind when periodic filter replacements or AMC services come due
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={consumableNudgesEnabled}
+            aria-label="Enable consumable and service reorder nudges"
+            className="glass-switch"
+            disabled={busy || !remindersEnabled}
+            onClick={handleToggleConsumableNudges}
+          >
+            <span className="glass-switch-knob" />
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontWeight: 700, fontSize: 13 }}>
+            Lead-time alerts (days before expiry)
+          </div>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            {AVAILABLE_LEAD_DAY_OPTIONS.map((day) => {
+              const selected = activeLeadDays.includes(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={busy || !remindersEnabled}
+                  className={`chip ${selected ? 'active' : ''}`}
+                  style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }}
+                  onClick={() => handleToggleLeadDay(day)}
+                >
+                  {day}d before
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="row-wrap">
+          <button
+            type="button"
+            className="pill-btn pill-btn-dark pill-btn-sm"
+            disabled={busy}
+            onClick={() => {
+              if (onOpenNotificationPermission) {
+                onOpenNotificationPermission();
+              } else {
+                setShowInternalNotifModal(true);
+              }
+            }}
+          >
+            <Bell size={13} />{' '}
+            {permStatus === 'granted' ? 'Review Alert Permission' : 'Enable Alert Permission'}
+          </button>
+          <button
+            type="button"
+            className="pill-btn pill-btn-sm"
+            disabled={busy}
+            onClick={handleCalendarFallbackExport}
+          >
+            <Calendar size={13} /> Calendar Fallback
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '10px 12px',
+            borderRadius: 16,
+            background: 'rgba(255, 224, 130, 0.32)',
+            border: '1px solid rgba(180, 120, 0, 0.25)',
+            fontSize: 12.5,
+          }}
+        >
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+            <AlertTriangle size={15} style={{ marginTop: 2, flex: 'none' }} color="#92400e" />
+            <div>
+              <strong>Battery-Saver Restriction Notice:</strong> On Xiaomi (MIUI/HyperOS), Samsung,
+              OnePlus, Oppo/Realme, and Vivo phones, aggressive battery savers can delay background
+              warranty alerts. Set BillSafe to <strong>Unrestricted</strong> in Android battery
+              settings.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="pill-btn pill-btn-sm"
+            style={{ alignSelf: 'flex-start' }}
+            onClick={handleOpenBatterySettings}
+          >
+            Open Android Battery Settings
+          </button>
+        </div>
+      </GlassCard>
+
       {/* Feedback & Problem Report connected to Gmail */}
       <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="row-between">
@@ -661,7 +1232,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             Connected to Gmail: <strong>{DEFAULT_FEEDBACK_GMAIL}</strong>
           </div>
 
-          <button type="submit" className="pill-btn pill-btn-dark" disabled={busy}>
+          <button type="submit" className="pill-btn pill-btn-dark">
             <Mail size={14} /> Send Feedback via Gmail
           </button>
         </form>
@@ -891,13 +1462,14 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         </GlassCard>
       )}
 
-      {/* Zero-Loss Backup */}
+      {/* Manual Backup & Restore (ZIP & Google Drive) */}
       <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
           {t('settings.backupTitle')}
         </div>
         <div className="muted">
-          Prevents Android Chrome cache clearing from deleting multi-year warranties and Job Cards.
+          Manual archive snapshots for extra safety. Supabase handles live multi-device sync;
+          manual restore merges older backups without overwriting newer live records.
         </div>
 
         <div className="row-wrap">
@@ -905,7 +1477,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             type="button"
             className="pill-btn pill-btn-dark"
             disabled={busy}
-            onClick={handleDriveSync}
+            onClick={handleDriveBackup}
           >
             <Cloud size={14} />{' '}
             {backupState.driveConnected ? t('settings.driveSyncNow') : t('settings.driveConnect')}
@@ -916,14 +1488,14 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             disabled={busy}
             onClick={handleDriveRestore}
           >
-            Restore from Drive
+            Restore Manual Backup
           </button>
         </div>
 
         {!isGoogleDriveConfigured() && (
           <div className="muted">
-            Note: Set <code>VITE_GOOGLE_CLIENT_ID</code> to enable live Google OAuth{' '}
-            <code>drive.file</code> sync. Local ZIP export/restore works 100% offline right now.
+            Note: Set <code>VITE_GOOGLE_CLIENT_ID</code> to enable manual Google Drive{' '}
+            <code>drive.file</code> backup/restore. Local ZIP export/restore works 100% offline right now.
           </div>
         )}
 
@@ -949,17 +1521,319 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             />
           </label>
         </div>
+
+        {(backupState.lastZipExportAt || backupState.lastDriveSyncAt) && (
+          <div className="muted" style={{ fontSize: 12 }}>
+            {backupState.lastZipExportAt
+              ? `Last ZIP export: ${new Date(backupState.lastZipExportAt).toLocaleString()}`
+              : ''}
+            {backupState.lastZipExportAt && backupState.lastDriveSyncAt ? ' · ' : ''}
+            {backupState.lastDriveSyncAt
+              ? `Last Drive backup: ${new Date(backupState.lastDriveSyncAt).toLocaleString()}`
+              : ''}
+          </div>
+        )}
+      </GlassCard>
+
+      {/* Storage Safety & Client-Side Compression */}
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <HardDrive size={17} color="var(--ink-primary)" />
+            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
+              Storage Safety &amp; Image Compression
+            </div>
+          </div>
+          <StatusTag
+            tone={
+              storageStatus?.persisted || backupState.storagePersisted
+                ? 'mint'
+                : storageStatus?.supported === false
+                  ? 'lavender'
+                  : 'amber'
+            }
+          >
+            {storageStatus?.persisted || backupState.storagePersisted
+              ? 'Persistent'
+              : storageStatus?.supported === false
+                ? 'Unavailable'
+                : 'Best-Effort'}
+          </StatusTag>
+        </div>
+
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          {storageStatus?.persisted || backupState.storagePersisted
+            ? 'IndexedDB vault is marked persistent so the OS will not auto-evict your bills.'
+            : 'Request persistent storage to prevent the browser or OS from clearing local IndexedDB under low-disk pressure.'}
+          {storageStatus?.usageBytes !== undefined
+            ? ` · ${formatStorageSize(storageStatus.usageBytes)}${
+                storageStatus.quotaBytes
+                  ? ` of ${formatStorageSize(storageStatus.quotaBytes)} used`
+                  : ' used'
+              }`
+            : ''}
+        </div>
+
+        <div className="row-wrap">
+          <button
+            type="button"
+            className="pill-btn pill-btn-sm"
+            disabled={busy}
+            onClick={handleRequestPersistentStorage}
+          >
+            <HardDrive size={13} /> Request Persistent Storage
+          </button>
+        </div>
+
+        <div className="row-between" style={{ gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Keep Original Uncompressed Images
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              Off by default: photos are compressed (max 1600px, JPEG 82%) before saving and before
+              Supabase upload. Turn on only to keep raw originals.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={keepOriginalImages}
+            aria-label="Keep original uncompressed images"
+            className="glass-switch"
+            disabled={busy}
+            onClick={handleToggleKeepOriginalImages}
+          >
+            <span className="glass-switch-knob" />
+          </button>
+        </div>
+      </GlassCard>
+
+      {/* Optional App Lock (Salted PIN Hash + Biometric) */}
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Lock size={17} color="var(--ink-primary)" />
+            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
+              App Lock (PIN &amp; Biometrics)
+            </div>
+          </div>
+          <StatusTag tone={appLockEnabled ? 'mint' : 'lavender'}>
+            {appLockEnabled
+              ? backupState.appLockMode === 'biometric'
+                ? 'Biometric + PIN'
+                : 'PIN Active'
+              : 'Off'}
+          </StatusTag>
+        </div>
+
+        <div className="row-between" style={{ gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Require Unlock on App Resume
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              PIN is stored only as a salted cryptographic hash — never plain text.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={appLockEnabled}
+            aria-label="Enable App Lock"
+            className="glass-switch"
+            disabled={busy}
+            onClick={handleToggleAppLock}
+          >
+            <span className="glass-switch-knob" />
+          </button>
+        </div>
+
+        {(appLockEnabled || showPinSetup) && (
+          <>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>Unlock Method</div>
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  aria-pressed={pendingLockMode === 'pin'}
+                  className={`chip ${pendingLockMode === 'pin' ? 'active' : ''}`}
+                  style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }}
+                  disabled={busy}
+                  onClick={() => handleChangeAppLockMode('pin')}
+                >
+                  PIN Only
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={pendingLockMode === 'biometric'}
+                  className={`chip ${pendingLockMode === 'biometric' ? 'active' : ''}`}
+                  style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }}
+                  disabled={busy || (biometricCap !== null && !biometricCap.available)}
+                  onClick={() => handleChangeAppLockMode('biometric')}
+                >
+                  Biometric + PIN
+                </button>
+              </div>
+              {biometricCap && !biometricCap.available && biometricCap.reason && (
+                <div className="muted" style={{ fontSize: 11.5 }}>
+                  {biometricCap.reason}
+                </div>
+              )}
+            </div>
+
+            <div className="field">
+              <label htmlFor="app-lock-timeout">Lock timeout on app resume</label>
+              <select
+                id="app-lock-timeout"
+                value={String(pendingLockTimeout)}
+                disabled={busy}
+                onChange={(e) => handleChangeAppLockTimeout(Number(e.target.value))}
+              >
+                {APP_LOCK_TIMEOUT_OPTIONS.map((opt) => (
+                  <option key={opt.seconds} value={opt.seconds}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+
+        {showPinSetup && (
+          <form
+            onSubmit={handleSaveAppLockPin}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              padding: '10px 12px',
+              borderRadius: 16,
+              background: 'rgba(255, 255, 255, 0.72)',
+              border: '1px solid var(--border-glass-strong)',
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 13 }}>
+              {backupState.appLockPinHash ? 'Change App Lock PIN' : 'Set 4–8 Digit App Lock PIN'}
+            </div>
+            <div className="field">
+              <label htmlFor="setup-pin">New PIN (4–8 digits)</label>
+              <input
+                id="setup-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="Enter 4–8 digit PIN"
+                value={pinDraft}
+                onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="setup-pin-confirm">Confirm PIN</label>
+              <input
+                id="setup-pin-confirm"
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="Re-enter PIN"
+                value={pinConfirmDraft}
+                onChange={(e) => setPinConfirmDraft(e.target.value.replace(/\D/g, ''))}
+              />
+            </div>
+            <div className="row-wrap">
+              <button type="submit" className="pill-btn pill-btn-dark pill-btn-sm" disabled={busy}>
+                Save PIN &amp; Enable Lock
+              </button>
+              <button
+                type="button"
+                className="pill-btn pill-btn-sm"
+                onClick={() => {
+                  setShowPinSetup(false);
+                  setPinDraft('');
+                  setPinConfirmDraft('');
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {appLockEnabled && (
+          <div className="row-wrap">
+            <button
+              type="button"
+              className="pill-btn pill-btn-sm"
+              disabled={busy}
+              onClick={() => setShowPinSetup((v) => !v)}
+            >
+              Change PIN
+            </button>
+            {onLockNow && (
+              <button
+                type="button"
+                className="pill-btn pill-btn-dark pill-btn-sm"
+                disabled={busy}
+                onClick={onLockNow}
+              >
+                <Lock size={13} /> Lock Vault Now
+              </button>
+            )}
+          </div>
+        )}
       </GlassCard>
 
       {/* Privacy & Data Controls */}
-      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 15 }}>
-          <Shield size={16} color="var(--ink-primary)" /> Privacy &amp; Data Controls
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 15 }}>
+            <Shield size={16} color="var(--ink-primary)" /> Privacy &amp; Data Controls
+          </div>
+          <StatusTag
+            tone={
+              !crashReportingEnabled
+                ? 'lavender'
+                : sentryDsnConfigured
+                  ? 'mint'
+                  : 'amber'
+            }
+          >
+            {!crashReportingEnabled
+              ? 'Diagnostics Off'
+              : sentryDsnConfigured
+                ? 'Diagnostics Active'
+                : 'Opted In (No DSN)'}
+          </StatusTag>
         </div>
+
         <div className="muted">
           Local-first by default: bills and receipts stay on your device unless you sign in to sync
           to your private Supabase Postgres &amp; Storage vault.
         </div>
+
+        <div className="row-between" style={{ gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Anonymous Crash Reporting (Opt-in)
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              Off by default. When enabled, sends app crash stack traces with receipt images, store/product
+              names, GSTINs, emails, and phone numbers scrubbed.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={crashReportingEnabled}
+            aria-label="Enable anonymous crash reporting"
+            className="glass-switch"
+            disabled={busy}
+            onClick={handleToggleCrashReporting}
+          >
+            <span className="glass-switch-knob" />
+          </button>
+        </div>
+
         <div style={{ fontSize: 12.5 }}>
           <strong>{t('settings.grievanceLabel')}:</strong> grievance@billsafe.in
         </div>
@@ -973,6 +1847,17 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
           <Trash2 size={13} /> {t('settings.dpdpDelete')}
         </button>
       </GlassCard>
+
+      <NotificationPermissionModal
+        open={showInternalNotifModal}
+        leadDays={activeLeadDays}
+        adapter={notificationAdapter}
+        onClose={() => setShowInternalNotifModal(false)}
+        onCompleted={async (msg) => {
+          setStatusMessage(msg);
+          await onStateChanged();
+        }}
+      />
     </div>
   );
 };

@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Cloud, PlusCircle } from 'lucide-react';
-import { db } from '../../db/schema';
-import type { Deadline, ItemCategory, PurchaseRecord } from '../../db/types';
+import { db, getOrCreateDeviceId } from '../../db/schema';
+import type { Deadline, ItemCategory, PurchaseRecord, SyncableTableName } from '../../db/types';
 import { createUuid, formatInrFromPaise, paiseFromRupees } from '../../lib/inr';
 import { todayIstDateString } from '../../lib/date';
 import { buildDefaultDeadlines } from '../deadlines/engine';
 import { findBrandInCatalog } from '../claims/brandCatalog';
+import { getCurrentSupabaseUser } from '../supabase/supabaseAuth';
+import { enqueueOutboxMutations, stampSyncMetadata } from '../supabase/syncEngine';
+import { rescheduleAllLocalReminders } from '../reminders/notificationScheduler';
 import { BillSafeLogo, GlassCard, StatusTag } from '../../components';
 import { t } from '../../i18n';
 
@@ -102,44 +105,78 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     setSaving(true);
     try {
       const now = new Date().toISOString();
+      const deviceId = await getOrCreateDeviceId(db);
+      const userId = getCurrentSupabaseUser()?.uid;
       const purchases: PurchaseRecord[] = [];
       const deadlines: Deadline[] = [];
 
       for (const tpl of selectedTemplates) {
         const brand = findBrandInCatalog(tpl.defaultBrand);
-        const purchase: PurchaseRecord = {
-          id: createUuid(),
-          productName: tpl.defaultProduct,
-          brandId: brand?.brandId,
-          brandName: brand?.displayName || tpl.defaultBrand,
-          category: tpl.category,
-          storeName: 'Day-1 Quick Setup',
-          normalizedStoreName: 'day-1 quick setup',
-          storeType: 'offline',
-          purchaseDate,
-          amountMinor: paiseFromRupees(tpl.defaultRupees),
-          currency: 'INR',
-          pakkaBillStatus: 'incomplete',
-          notes: 'Added during 5-minute Home Vault Setup. Attach bill or rating plate later.',
-          tags: ['day1-setup'],
-          duplicateFlag: false,
-          createdAt: now,
-          updatedAt: now,
-        };
+        const purchase = stampSyncMetadata<PurchaseRecord>(
+          {
+            id: createUuid(),
+            productName: tpl.defaultProduct,
+            brandId: brand?.brandId,
+            brandName: brand?.displayName || tpl.defaultBrand,
+            category: tpl.category,
+            storeName: 'Day-1 Quick Setup',
+            normalizedStoreName: 'day-1 quick setup',
+            storeType: 'offline',
+            purchaseDate,
+            amountMinor: paiseFromRupees(tpl.defaultRupees),
+            currency: 'INR',
+            pakkaBillStatus: 'incomplete',
+            notes: 'Added during 5-minute Home Vault Setup. Attach bill or rating plate later.',
+            tags: ['day1-setup'],
+            duplicateFlag: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+          { deviceId, userId, nowIso: now, deletedAt: null, fallbackCreatedAt: now },
+        );
         purchases.push(purchase);
-        deadlines.push(...buildDefaultDeadlines(purchase, todayIstDateString()));
+        const built = buildDefaultDeadlines(purchase, todayIstDateString()).map((d) =>
+          stampSyncMetadata(d, { deviceId, userId, nowIso: now, deletedAt: null }),
+        );
+        deadlines.push(...built);
       }
 
-      await db.transaction('rw', [db.purchases, db.deadlines, db.reminderBackupState], async () => {
-        if (purchases.length > 0) await db.purchases.bulkPut(purchases);
-        if (deadlines.length > 0) await db.deadlines.bulkPut(deadlines);
-        const state = await db.reminderBackupState.get('singleton');
-        if (state) {
-          await db.reminderBackupState.put({ ...state, onboardingCompleted: true });
-        }
-      });
+      const outboxItems: Array<{
+        table: SyncableTableName;
+        recordId: string;
+        operation: 'upsert';
+        updatedAt: string;
+      }> = [
+        ...purchases.map((p) => ({
+          table: 'purchases' as const,
+          recordId: p.id,
+          operation: 'upsert' as const,
+          updatedAt: p.updatedAt,
+        })),
+        ...deadlines.map((d) => ({
+          table: 'deadlines' as const,
+          recordId: d.id,
+          operation: 'upsert' as const,
+          updatedAt: d.updatedAt!,
+        })),
+      ];
+
+      await db.transaction(
+        'rw',
+        [db.purchases, db.deadlines, db.reminderBackupState, db.syncOutbox],
+        async () => {
+          if (purchases.length > 0) await db.purchases.bulkPut(purchases);
+          if (deadlines.length > 0) await db.deadlines.bulkPut(deadlines);
+          await enqueueOutboxMutations(outboxItems, db, now);
+          const state = await db.reminderBackupState.get('singleton');
+          if (state) {
+            await db.reminderBackupState.put({ ...state, onboardingCompleted: true });
+          }
+        },
+      );
 
       onComplete();
+      void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
     } finally {
       setSaving(false);
     }

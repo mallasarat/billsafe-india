@@ -7,8 +7,11 @@ import {
   type InvoiceOcrExtraction,
 } from './ocrParser';
 
+export type OcrLanguage = 'eng' | 'eng+hin';
+
 export interface OcrRunOptions {
   mode?: OcrDocumentMode;
+  language?: OcrLanguage;
 }
 
 export interface OcrRunResult {
@@ -16,6 +19,7 @@ export interface OcrRunResult {
   barcodes: string[];
   extraction: InvoiceOcrExtraction;
   source: 'pdf_text' | 'image_ocr' | 'barcode_only' | 'fallback_empty';
+  language: OcrLanguage;
   confidenceScore?: number;
   durationMs: number;
   preprocessing?: {
@@ -23,6 +27,8 @@ export interface OcrRunResult {
     scaleFactor: number;
     skewDegrees: number;
     invertedPolarity: boolean;
+    contrastStretched: boolean;
+    illuminationNormalized: boolean;
     durationMs: number;
   };
   note?: string;
@@ -41,11 +47,13 @@ const MAX_CONCURRENT_WORKERS = 2;
 interface WorkerSlot {
   id: number;
   worker: Worker;
+  language: OcrLanguage;
   busy: boolean;
   onProgress: ((percent: number, status: string) => void) | null;
 }
 
 interface QueuedWaiter {
+  language: OcrLanguage;
   onProgress: ((percent: number, status: string) => void) | null;
   resolve: (slot: WorkerSlot) => void;
   reject: (err: unknown) => void;
@@ -53,45 +61,119 @@ interface QueuedWaiter {
 
 const workerPool: WorkerSlot[] = [];
 const waitQueue: QueuedWaiter[] = [];
+const loadedLanguages = new Set<OcrLanguage>();
 let creatingWorkerCount = 0;
 let nextSlotId = 1;
 
+function formatWorkerProgressStatus(rawStatus: string | undefined, language: OcrLanguage): string {
+  const s = (rawStatus || '').toLowerCase();
+  if (s.includes('traineddata') || s.includes('language')) {
+    return language === 'eng+hin'
+      ? 'Lazy-loading English + Hindi OCR data...'
+      : 'Loading English OCR language data...';
+  }
+  if (s.includes('core')) {
+    return 'Loading OCR Web Worker engine...';
+  }
+  if (s.includes('initializ')) {
+    return 'Initializing OCR Web Worker...';
+  }
+  if (s.includes('recognizing')) {
+    return language === 'eng+hin'
+      ? 'Recognizing bill text (English + Hindi)...'
+      : 'Recognizing bill text...';
+  }
+  return rawStatus || 'Reading bill text...';
+}
+
+function mapWorkerProgressPercent(rawStatus: string | undefined, progress: number): number {
+  const s = (rawStatus || '').toLowerCase();
+  if (s.includes('recognizing')) {
+    return Math.min(97, Math.max(48, Math.round(48 + progress * 49)));
+  }
+  return Math.min(47, Math.max(20, Math.round(20 + progress * 27)));
+}
+
+export function getLoadedOcrLanguages(): OcrLanguage[] {
+  return Array.from(loadedLanguages);
+}
+
 async function createWorkerSlot(
+  language: OcrLanguage,
   onProgress: ((percent: number, status: string) => void) | null,
 ): Promise<WorkerSlot> {
   const Tesseract = await import('tesseract.js');
   const slot: WorkerSlot = {
     id: nextSlotId++,
     worker: null as unknown as Worker,
+    language,
     busy: true,
     onProgress,
   };
-  const worker = await Tesseract.createWorker('eng', Tesseract.OEM.LSTM_ONLY, {
+  const worker = await Tesseract.createWorker(language, Tesseract.OEM.LSTM_ONLY, {
+    workerBlobURL: true,
     logger: (msg) => {
       if (typeof msg.progress === 'number' && slot.onProgress) {
-        const pct = Math.min(97, Math.max(24, Math.round(24 + msg.progress * 73)));
-        slot.onProgress(pct, msg.status || 'Reading bill text...');
+        const pct = mapWorkerProgressPercent(msg.status, msg.progress);
+        slot.onProgress(pct, formatWorkerProgressStatus(msg.status, slot.language));
       }
     },
   });
   slot.worker = worker;
+  loadedLanguages.add(language);
   return slot;
 }
 
+async function ensureSlotLanguage(slot: WorkerSlot, language: OcrLanguage): Promise<void> {
+  if (slot.language === language) return;
+  slot.onProgress?.(
+    22,
+    language === 'eng+hin'
+      ? 'Lazy-loading Hindi OCR language pack...'
+      : 'Switching OCR language to English...',
+  );
+  const Tesseract = await import('tesseract.js');
+  if (typeof slot.worker.reinitialize === 'function') {
+    await slot.worker.reinitialize(language, Tesseract.OEM.LSTM_ONLY);
+    slot.language = language;
+    loadedLanguages.add(language);
+    return;
+  }
+  await slot.worker.terminate().catch(() => {});
+  const fresh = await createWorkerSlot(language, slot.onProgress);
+  slot.worker = fresh.worker;
+  slot.language = language;
+}
+
 async function acquireWorkerSlot(
+  language: OcrLanguage,
   onProgress: ((percent: number, status: string) => void) | null,
 ): Promise<WorkerSlot> {
-  const free = workerPool.find((s) => !s.busy);
-  if (free) {
-    free.busy = true;
-    free.onProgress = onProgress;
-    return free;
+  const exactFree = workerPool.find((s) => !s.busy && s.language === language);
+  if (exactFree) {
+    exactFree.busy = true;
+    exactFree.onProgress = onProgress;
+    return exactFree;
+  }
+
+  const anyFree = workerPool.find((s) => !s.busy);
+  if (anyFree) {
+    anyFree.busy = true;
+    anyFree.onProgress = onProgress;
+    try {
+      await ensureSlotLanguage(anyFree, language);
+      return anyFree;
+    } catch (err) {
+      anyFree.busy = false;
+      anyFree.onProgress = null;
+      throw err;
+    }
   }
 
   if (workerPool.length + creatingWorkerCount < MAX_CONCURRENT_WORKERS) {
     creatingWorkerCount += 1;
     try {
-      const slot = await createWorkerSlot(onProgress);
+      const slot = await createWorkerSlot(language, onProgress);
       workerPool.push(slot);
       return slot;
     } finally {
@@ -99,9 +181,9 @@ async function acquireWorkerSlot(
     }
   }
 
-  onProgress?.(20, 'Queued for next OCR slot...');
+  onProgress?.(18, 'Queued for next OCR Web Worker slot...');
   return new Promise<WorkerSlot>((resolve, reject) => {
-    waitQueue.push({ onProgress, resolve, reject });
+    waitQueue.push({ language, onProgress, resolve, reject });
   });
 }
 
@@ -115,7 +197,7 @@ function releaseWorkerSlot(slot: WorkerSlot, broken = false): void {
 
     const next = waitQueue.shift();
     if (next) {
-      acquireWorkerSlot(next.onProgress).then(next.resolve, next.reject);
+      acquireWorkerSlot(next.language, next.onProgress).then(next.resolve, next.reject);
     }
     return;
   }
@@ -124,11 +206,29 @@ function releaseWorkerSlot(slot: WorkerSlot, broken = false): void {
   if (next) {
     slot.busy = true;
     slot.onProgress = next.onProgress;
-    next.resolve(slot);
+    ensureSlotLanguage(slot, next.language).then(
+      () => next.resolve(slot),
+      (err) => {
+        releaseWorkerSlot(slot, true);
+        next.reject(err);
+      },
+    );
     return;
   }
 
   slot.busy = false;
+}
+
+/**
+ * Lazily preloads a Tesseract language pack (e.g. 'eng+hin') inside the Web Worker pool.
+ */
+export async function preloadOcrLanguage(
+  language: OcrLanguage,
+  onProgress?: (percent: number, status: string) => void,
+): Promise<OcrLanguage> {
+  const slot = await acquireWorkerSlot(language, onProgress ?? null);
+  releaseWorkerSlot(slot, false);
+  return language;
 }
 
 export async function terminateOcrWorker(): Promise<void> {
@@ -136,6 +236,7 @@ export async function terminateOcrWorker(): Promise<void> {
     const waiter = waitQueue.shift();
     waiter?.reject(new Error('OCR worker pool terminated'));
   }
+  loadedLanguages.clear();
   const slots = workerPool.splice(0, workerPool.length);
   await Promise.all(
     slots.map((slot) =>
@@ -179,9 +280,9 @@ export async function scanBarcodesFromImage(file: Blob): Promise<string[]> {
 }
 
 /**
- * Runs zero-cost client OCR + image preprocessing + Barcode detection on a PDF or image.
- * Supports concurrent execution across a bounded worker pool so multiple camera snaps
- * or multi-file selections scan simultaneously without blocking.
+ * Runs zero-cost client OCR inside a Web Worker + thermal/receipt image preprocessing
+ * + Barcode detection on a PDF, text bill, or image.
+ * Lazy-loads Hindi ('eng+hin') only when requested.
  */
 export async function runDocumentOcr(
   file: File,
@@ -190,6 +291,7 @@ export async function runDocumentOcr(
 ): Promise<OcrRunResult> {
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const mode: OcrDocumentMode = options?.mode ?? 'bill';
+  const requestedLanguage: OcrLanguage = options?.language ?? 'eng';
   const lowerName = file.name.toLowerCase();
   const mimeLower = (file.type || '').toLowerCase();
   const isPdf = mimeLower === 'application/pdf' || lowerName.endsWith('.pdf');
@@ -214,6 +316,7 @@ export async function runDocumentOcr(
         barcodes: [],
         extraction,
         source: rawText ? 'pdf_text' : 'fallback_empty',
+        language: requestedLanguage,
         confidenceScore: rawText ? 92 : 0,
         durationMs: Math.round(
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
@@ -228,6 +331,7 @@ export async function runDocumentOcr(
         barcodes: [],
         extraction: parseIndianInvoiceText(''),
         source: 'fallback_empty',
+        language: requestedLanguage,
         durationMs: 0,
         note: 'Could not read PDF text — you can still fill details manually and save.',
       };
@@ -252,6 +356,7 @@ export async function runDocumentOcr(
         barcodes: [],
         extraction,
         source: rawText ? 'pdf_text' : 'fallback_empty',
+        language: requestedLanguage,
         confidenceScore: rawText ? 94 : 0,
         durationMs: Math.round(
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
@@ -266,6 +371,7 @@ export async function runDocumentOcr(
         barcodes: [],
         extraction: parseIndianInvoiceText(''),
         source: 'fallback_empty',
+        language: requestedLanguage,
         durationMs: 0,
         note: 'Could not read document text — you can still fill details manually and save.',
       };
@@ -278,6 +384,7 @@ export async function runDocumentOcr(
       barcodes: [],
       extraction: parseIndianInvoiceText(''),
       source: 'fallback_empty',
+      language: requestedLanguage,
       durationMs: 0,
       note: 'Bill file attached to vault — fill or verify purchase details below.',
     };
@@ -289,9 +396,18 @@ export async function runDocumentOcr(
   let prepMeta: OcrRunResult['preprocessing'];
   let slot: WorkerSlot | null = null;
   let slotBroken = false;
+  let activeLanguage: OcrLanguage = requestedLanguage;
+  let fallbackLangNote: string | undefined;
+
+  let highestProgress = 0;
+  const emitProgress = (percent: number, status: string) => {
+    const clamped = Math.max(highestProgress, Math.min(100, Math.round(percent)));
+    highestProgress = clamped;
+    onProgress?.(clamped, status);
+  };
 
   try {
-    onProgress?.(8, 'Preprocessing image & scanning barcodes...');
+    emitProgress(8, 'Preprocessing receipt & scanning barcodes...');
     const [detectedBarcodes, preprocessed] = await Promise.all([
       scanBarcodesFromImage(file),
       preprocessImageForOcr(file, { mode }),
@@ -302,12 +418,30 @@ export async function runDocumentOcr(
       scaleFactor: preprocessed.scaleFactor,
       skewDegrees: preprocessed.skewDegrees,
       invertedPolarity: preprocessed.invertedPolarity,
+      contrastStretched: Boolean(preprocessed.contrastStretched),
+      illuminationNormalized: Boolean(preprocessed.illuminationNormalized),
       durationMs: preprocessed.durationMs,
     };
 
-    onProgress?.(18, 'Starting OCR worker...');
+    emitProgress(
+      18,
+      requestedLanguage === 'eng+hin'
+        ? 'Starting Web Worker (English + Hindi)...'
+        : 'Starting OCR Web Worker (English)...',
+    );
     const Tesseract = await import('tesseract.js');
-    slot = await acquireWorkerSlot(onProgress ?? null);
+    try {
+      slot = await acquireWorkerSlot(requestedLanguage, emitProgress);
+    } catch (workerErr) {
+      if (requestedLanguage === 'eng+hin') {
+        activeLanguage = 'eng';
+        fallbackLangNote = 'Hindi OCR data unavailable offline — scanned with English OCR.';
+        emitProgress(20, fallbackLangNote);
+        slot = await acquireWorkerSlot('eng', emitProgress);
+      } else {
+        throw workerErr;
+      }
+    }
 
     const primaryPsm =
       mode === 'box_label' ? Tesseract.PSM.SPARSE_TEXT : Tesseract.PSM.AUTO;
@@ -326,6 +460,7 @@ export async function runDocumentOcr(
 
     // Fallback pass with SPARSE_TEXT / SINGLE_BLOCK if primary pass under-segmented the photo
     if (bestText.length < 35 || (typeof bestConf === 'number' && bestConf < 48)) {
+      emitProgress(86, 'Retrying dense/thermal segmentation pass...');
       const retryPsm =
         mode === 'box_label' ? Tesseract.PSM.SINGLE_BLOCK : Tesseract.PSM.SPARSE_TEXT;
       await slot.worker.setParameters({ tessedit_pageseg_mode: retryPsm });
@@ -344,7 +479,7 @@ export async function runDocumentOcr(
 
     rawText = bestText;
     confidenceScore = bestConf;
-    onProgress?.(100, 'OCR complete');
+    emitProgress(100, 'OCR complete');
 
     const extraction = parseIndianInvoiceText(rawText, {
       ocrConfidence: confidenceScore,
@@ -356,15 +491,17 @@ export async function runDocumentOcr(
       barcodes,
       extraction,
       source: rawText ? 'image_ocr' : barcodes.length > 0 ? 'barcode_only' : 'fallback_empty',
+      language: activeLanguage,
       confidenceScore,
       durationMs: Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
       ),
       preprocessing: prepMeta,
       note:
-        rawText || barcodes.length > 0
+        fallbackLangNote ??
+        (rawText || barcodes.length > 0
           ? undefined
-          : 'OCR could not read text clearly — enter details manually and save.',
+          : 'OCR could not read text clearly — enter details manually and save.'),
     };
   } catch {
     slotBroken = true;
@@ -377,6 +514,7 @@ export async function runDocumentOcr(
       barcodes,
       extraction,
       source: barcodes.length > 0 ? 'barcode_only' : 'fallback_empty',
+      language: activeLanguage,
       durationMs: Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
       ),

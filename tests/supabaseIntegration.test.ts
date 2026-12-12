@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import schemaSql from '../supabase/schema.sql?raw';
+import mainActivity from '../android/app/src/main/java/in/billsafe/app/MainActivity.java?raw';
 import { db, wipeAllLocalData } from '../src/db/schema';
 import type { AttachmentBlob, PurchaseRecord } from '../src/db/types';
 
@@ -425,5 +427,74 @@ describe('Supabase Vault Sync, Storage, Auth Bridge & Realtime', () => {
     expect(mockDeleteEq).toHaveBeenCalledWith('deadlines', 'user_id', 'supa-user-1');
     expect(mockDeleteEq).toHaveBeenCalledWith('purchases', 'user_id', 'supa-user-1');
     expect(mockDeleteEq).toHaveBeenCalledWith('profiles', 'id', 'supa-user-1');
+  });
+
+  it('enforces user_id storage prefix, file size limit, and allowed MIME types in sync and schema.sql', async () => {
+    const {
+      MAX_ATTACHMENT_UPLOAD_BYTES,
+      buildAttachmentStoragePath,
+      validateAttachmentUpload,
+    } = await import('../src/features/supabase/syncEngine');
+
+    const safePath = buildAttachmentStoragePath('user-123', {
+      purchaseId: '../pur-1',
+      id: 'att/2',
+    });
+    expect(safePath.startsWith('user-123/')).toBe(true);
+    expect(safePath).not.toContain('..');
+
+    expect(
+      validateAttachmentUpload({
+        uid: 'user-123',
+        storagePath: safePath,
+        mimeType: 'image/jpg',
+        byteSize: 2048,
+      }),
+    ).toEqual({ mimeType: 'image/jpeg' });
+
+    expect(() =>
+      validateAttachmentUpload({
+        uid: 'user-123',
+        storagePath: 'other-user/pur-1/att-2',
+        mimeType: 'image/png',
+        byteSize: 1024,
+      }),
+    ).toThrow(/user_id prefix/i);
+
+    expect(() =>
+      validateAttachmentUpload({
+        uid: 'user-123',
+        storagePath: safePath,
+        mimeType: 'image/jpeg',
+        byteSize: MAX_ATTACHMENT_UPLOAD_BYTES + 1,
+      }),
+    ).toThrow(/15 MB/i);
+
+    expect(() =>
+      validateAttachmentUpload({
+        uid: 'user-123',
+        storagePath: safePath,
+        mimeType: 'text/html',
+        byteSize: 512,
+      }),
+    ).toThrow(/Unsupported attachment MIME type/i);
+
+    expect(schemaSql).toContain('file_size_limit');
+    expect(schemaSql).toContain('allowed_mime_types');
+    expect(schemaSql).toContain('Users read own receipt vault objects');
+    expect(schemaSql).toContain('Users upload own receipt vault objects');
+    expect(schemaSql).toContain('Users update own receipt vault objects');
+    expect(schemaSql).toContain('Users delete own receipt vault objects');
+  });
+
+  it('keeps MainActivity WebView locked to bundled origin with minimal bridge', () => {
+    expect(mainActivity).toContain('hardenWebViewSettings');
+    expect(mainActivity).toContain('setAllowFileAccess(false)');
+    expect(mainActivity).toContain('setAllowContentAccess(false)');
+    expect(mainActivity).toContain('setGeolocationEnabled(false)');
+    expect(mainActivity).toContain('setJavaScriptCanOpenWindowsAutomatically(false)');
+    expect(mainActivity).toContain('HardenedBridgeWebViewClient');
+    expect(mainActivity).not.toContain('public boolean shareFile(');
+    expect(mainActivity).not.toContain('public boolean saveFile(');
   });
 });

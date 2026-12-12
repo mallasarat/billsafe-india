@@ -23,6 +23,18 @@ allprojects {
     }
 }
 
+subprojects { proj ->
+    proj.afterEvaluate {
+        def currentMajor = JavaVersion.current().majorVersion.toInteger()
+        if (currentMajor > 21) {
+            def javaExt = proj.extensions.findByType(JavaPluginExtension)
+            if (javaExt != null && javaExt.toolchain.languageVersion.orNull?.asInt() == 21) {
+                javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(currentMajor))
+            }
+        }
+    }
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }

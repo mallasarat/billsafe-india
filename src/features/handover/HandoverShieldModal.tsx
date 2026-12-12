@@ -1,9 +1,16 @@
 import React, { useState } from 'react';
 import { Camera, FileCheck, Save } from 'lucide-react';
-import { db } from '../../db/schema';
-import type { AttachmentBlob, RepairHandover, RepairHandoverStatus } from '../../db/types';
+import { db, getOrCreateBackupState, getOrCreateDeviceId } from '../../db/schema';
+import type {
+  AttachmentBlob,
+  RepairHandover,
+  RepairHandoverStatus,
+  SyncableTableName,
+} from '../../db/types';
 import { createUuid } from '../../lib/inr';
 import { todayIstDateString } from '../../lib/date';
+import { getCurrentSupabaseUser } from '../supabase/supabaseAuth';
+import { enqueueOutboxMutations, stampSyncMetadata } from '../supabase/syncEngine';
 import { prepareFileForVault } from '../capture/imageCompression';
 import { BackHeader, GlassCard } from '../../components';
 
@@ -53,9 +60,11 @@ export const HandoverShieldModal: React.FC<HandoverShieldModalProps> = ({
     if (remaining === 0) return;
     const now = new Date().toISOString();
     const list = Array.from(files).slice(0, remaining);
+    const state = await getOrCreateBackupState(db);
+    const keepOriginal = Boolean(state.keepOriginalImages);
     const created: AttachmentBlob[] = [];
     for (const f of list) {
-      const prep = await prepareFileForVault(f);
+      const prep = await prepareFileForVault(f, { keepOriginal });
       created.push({
         id: createUuid(),
         purchaseId,
@@ -75,7 +84,10 @@ export const HandoverShieldModal: React.FC<HandoverShieldModalProps> = ({
   const handleJobCardFile = async (files: FileList | null) => {
     const f = files?.[0];
     if (!f) return;
-    const prep = await prepareFileForVault(f);
+    const state = await getOrCreateBackupState(db);
+    const prep = await prepareFileForVault(f, {
+      keepOriginal: Boolean(state.keepOriginalImages),
+    });
     setJobCardBlob({
       id: createUuid(),
       purchaseId,
@@ -97,33 +109,100 @@ export const HandoverShieldModal: React.FC<HandoverShieldModalProps> = ({
 
     try {
       const now = new Date().toISOString();
+      const deviceId = await getOrCreateDeviceId(db);
+      const userId = getCurrentSupabaseUser()?.uid ?? existingHandover?.userId;
       const photoIds = [
         ...(existingHandover?.preHandoverPhotoIds || []),
         ...conditionPhotos.map((p) => p.id),
       ];
 
-      const record: RepairHandover = {
-        id: existingHandover?.id || createUuid(),
-        purchaseId,
-        ticketNumber: ticketNumber.trim() || undefined,
-        serviceCenterName: serviceCenterName.trim(),
-        dropOffDate,
-        promisedDate: promisedDate || undefined,
-        rejectionDate:
-          status === 'claim_rejected' ? rejectionDate || todayIstDateString() : rejectionDate || undefined,
-        status,
-        preHandoverPhotoIds: photoIds,
-        jobCardAttachmentId: jobCardBlob?.id || existingHandover?.jobCardAttachmentId,
-        rejectionReason: rejectionReason.trim() || undefined,
-        nchDocketNumber: nchDocket.trim() || undefined,
-        createdAt: existingHandover?.createdAt || now,
-        updatedAt: now,
-      };
+      const stampedPhotos = conditionPhotos.map((p) =>
+        stampSyncMetadata(p, {
+          deviceId,
+          userId,
+          nowIso: now,
+          deletedAt: null,
+          fallbackCreatedAt: p.capturedAt,
+        }),
+      );
+      const stampedJobCard = jobCardBlob
+        ? stampSyncMetadata(jobCardBlob, {
+            deviceId,
+            userId,
+            nowIso: now,
+            deletedAt: null,
+            fallbackCreatedAt: jobCardBlob.capturedAt,
+          })
+        : null;
 
-      await db.transaction('rw', [db.handovers, db.attachments], async () => {
-        if (conditionPhotos.length > 0) await db.attachments.bulkPut(conditionPhotos);
-        if (jobCardBlob) await db.attachments.put(jobCardBlob);
+      const record = stampSyncMetadata<RepairHandover>(
+        {
+          id: existingHandover?.id || createUuid(),
+          userId,
+          deviceId,
+          purchaseId,
+          ticketNumber: ticketNumber.trim() || undefined,
+          serviceCenterName: serviceCenterName.trim(),
+          dropOffDate,
+          promisedDate: promisedDate || undefined,
+          rejectionDate:
+            status === 'claim_rejected'
+              ? rejectionDate || todayIstDateString()
+              : rejectionDate || undefined,
+          status,
+          preHandoverPhotoIds: photoIds,
+          jobCardAttachmentId: stampedJobCard?.id || existingHandover?.jobCardAttachmentId,
+          rejectionReason: rejectionReason.trim() || undefined,
+          nchDocketNumber: nchDocket.trim() || undefined,
+          createdAt: existingHandover?.createdAt || now,
+          updatedAt: existingHandover?.updatedAt || now,
+          deletedAt: null,
+          version: existingHandover?.version ?? 0,
+        },
+        {
+          deviceId,
+          userId,
+          nowIso: now,
+          deletedAt: null,
+          fallbackCreatedAt: existingHandover?.createdAt || now,
+        },
+      );
+
+      const outboxItems: Array<{
+        table: SyncableTableName;
+        recordId: string;
+        operation: 'upsert';
+        updatedAt: string;
+      }> = [
+        {
+          table: 'handovers',
+          recordId: record.id,
+          operation: 'upsert',
+          updatedAt: record.updatedAt,
+        },
+      ];
+      for (const p of stampedPhotos) {
+        outboxItems.push({
+          table: 'attachments',
+          recordId: p.id,
+          operation: 'upsert',
+          updatedAt: p.updatedAt!,
+        });
+      }
+      if (stampedJobCard) {
+        outboxItems.push({
+          table: 'attachments',
+          recordId: stampedJobCard.id,
+          operation: 'upsert',
+          updatedAt: stampedJobCard.updatedAt!,
+        });
+      }
+
+      await db.transaction('rw', [db.handovers, db.attachments, db.syncOutbox], async () => {
+        if (stampedPhotos.length > 0) await db.attachments.bulkPut(stampedPhotos);
+        if (stampedJobCard) await db.attachments.put(stampedJobCard);
         await db.handovers.put(record);
+        await enqueueOutboxMutations(outboxItems, db, now);
       });
 
       onSaved();

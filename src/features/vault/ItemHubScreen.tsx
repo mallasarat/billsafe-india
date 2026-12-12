@@ -9,7 +9,7 @@ import {
   Trash2,
   Pencil,
 } from 'lucide-react';
-import { db } from '../../db/schema';
+import { db, getOrCreateBackupState, getOrCreateDeviceId } from '../../db/schema';
 import type {
   AttachmentBlob,
   Deadline,
@@ -27,6 +27,13 @@ import { prepareFileForVault } from '../capture/imageCompression';
 import { CaptureVerifyScreen } from '../capture/CaptureVerifyScreen';
 import { ResalePassportModal } from '../resale/ResalePassportModal';
 import { backgroundDeletePurchaseFromSupabase } from '../supabase/supabaseSync';
+import { getCurrentSupabaseUser } from '../supabase/supabaseAuth';
+import {
+  enqueueOutboxMutations,
+  softDeletePurchaseCascade,
+  stampSyncMetadata,
+} from '../supabase/syncEngine';
+import { rescheduleAllLocalReminders } from '../reminders/notificationScheduler';
 import { BackHeader, GlassCard, StatusTag } from '../../components';
 
 export type ItemHubSubView = 'overview' | 'resale' | 'edit';
@@ -51,7 +58,7 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
   userName,
   deadlines,
   attachments,
-  handovers,
+  handovers: _handovers,
   serviceLogs,
   initialSubView = 'overview',
   enableCloudVaultSync = true,
@@ -122,21 +129,44 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
     const f = files?.[0];
     if (!f) return;
     try {
+      const state = await getOrCreateBackupState(db);
       const prep = await prepareFileForVault(f, {
         userName,
         existingNames: attachments.map((a) => a.fileName || ''),
+        keepOriginal: Boolean(state.keepOriginalImages),
       });
-      await db.attachments.put({
-        id: createUuid(),
-        purchaseId: purchase.id,
-        kind: 'installation_report',
-        mimeType: prep.mimeType,
-        fileName: prep.fileName,
-        width: prep.width,
-        height: prep.height,
-        byteSize: prep.byteSize,
-        blob: prep.buffer,
-        capturedAt: new Date().toISOString(),
+      const nowIso = new Date().toISOString();
+      const deviceId = await getOrCreateDeviceId(db);
+      const userId = getCurrentSupabaseUser()?.uid;
+      const att = stampSyncMetadata<AttachmentBlob>(
+        {
+          id: createUuid(),
+          purchaseId: purchase.id,
+          kind: 'installation_report',
+          mimeType: prep.mimeType,
+          fileName: prep.fileName,
+          width: prep.width,
+          height: prep.height,
+          byteSize: prep.byteSize,
+          blob: prep.buffer,
+          capturedAt: nowIso,
+        },
+        { deviceId, userId, nowIso, deletedAt: null, fallbackCreatedAt: nowIso },
+      );
+      await db.transaction('rw', [db.attachments, db.syncOutbox], async () => {
+        await db.attachments.put(att);
+        await enqueueOutboxMutations(
+          [
+            {
+              table: 'attachments',
+              recordId: att.id,
+              operation: 'upsert',
+              updatedAt: att.updatedAt!,
+            },
+          ],
+          db,
+          nowIso,
+        );
       });
       setStatusMessage('Installation report attached.');
       await onChanged?.();
@@ -148,21 +178,70 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
   const handleMarkServicedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!servicingDeadline) return;
+    const nowIso = new Date().toISOString();
+    const deviceId = await getOrCreateDeviceId(db);
+    const userId = getCurrentSupabaseUser()?.uid;
+
     const { serviceLog, updatedDeadline, nextDeadline } = applyMarkServiced(servicingDeadline, {
       servicedDate: today,
       providerName: serviceProvider.trim() || undefined,
       costMinor: serviceCostRupees ? paiseFromRupees(serviceCostRupees) : undefined,
     });
 
-    await db.transaction('rw', [db.serviceLogs, db.deadlines], async () => {
-      await db.serviceLogs.put(serviceLog);
-      await db.deadlines.put(updatedDeadline);
-      if (nextDeadline) await db.deadlines.put(nextDeadline);
+    const stampedLog = stampSyncMetadata(serviceLog, {
+      deviceId,
+      userId,
+      nowIso,
+      deletedAt: null,
+    });
+    const stampedUpdatedDeadline = stampSyncMetadata(updatedDeadline, {
+      deviceId,
+      userId,
+      nowIso,
+      deletedAt: null,
+    });
+    const stampedNextDeadline = nextDeadline
+      ? stampSyncMetadata(nextDeadline, { deviceId, userId, nowIso, deletedAt: null })
+      : undefined;
+
+    await db.transaction('rw', [db.serviceLogs, db.deadlines, db.syncOutbox], async () => {
+      await db.serviceLogs.put(stampedLog);
+      await db.deadlines.put(stampedUpdatedDeadline);
+      if (stampedNextDeadline) await db.deadlines.put(stampedNextDeadline);
+      await enqueueOutboxMutations(
+        [
+          {
+            table: 'serviceLogs',
+            recordId: stampedLog.id,
+            operation: 'upsert',
+            updatedAt: stampedLog.updatedAt!,
+          },
+          {
+            table: 'deadlines',
+            recordId: stampedUpdatedDeadline.id,
+            operation: 'upsert',
+            updatedAt: stampedUpdatedDeadline.updatedAt!,
+          },
+          ...(stampedNextDeadline
+            ? [
+                {
+                  table: 'deadlines' as const,
+                  recordId: stampedNextDeadline.id,
+                  operation: 'upsert' as const,
+                  updatedAt: stampedNextDeadline.updatedAt!,
+                },
+              ]
+            : []),
+        ],
+        db,
+        nowIso,
+      );
     });
 
     setServicingDeadline(null);
     setServiceProvider('');
     setServiceCostRupees('');
+    void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
     await onChanged?.();
   };
 
@@ -193,30 +272,17 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
     if (!window.confirm(`Delete "${purchase.productName}" and its attachments from this device?`)) {
       return;
     }
-    const deadlineIds = deadlines.map((d) => d.id);
-    const handoverIds = handovers.map((h) => h.id);
-    const serviceLogIds = serviceLogs.map((s) => s.id);
-    const attachmentIds = attachments.map((a) => a.id);
-    await db.transaction(
-      'rw',
-      [db.purchases, db.attachments, db.deadlines, db.handovers, db.serviceLogs],
-      async () => {
-        await db.purchases.delete(purchase.id);
-        await db.attachments.where('purchaseId').equals(purchase.id).delete();
-        await db.deadlines.where('purchaseId').equals(purchase.id).delete();
-        await db.handovers.where('purchaseId').equals(purchase.id).delete();
-        await db.serviceLogs.where('purchaseId').equals(purchase.id).delete();
-      },
-    );
+    const deleted = await softDeletePurchaseCascade(purchase.id, { database: db });
     if (enableCloudVaultSync) {
       backgroundDeletePurchaseFromSupabase(
         purchase.id,
-        deadlineIds,
-        handoverIds,
-        serviceLogIds,
-        attachmentIds,
+        deleted.deadlineIds,
+        deleted.handoverIds,
+        deleted.serviceLogIds,
+        deleted.attachmentIds,
       );
     }
+    void rescheduleAllLocalReminders({ database: db }).catch(() => undefined);
     onDeleted();
   };
 

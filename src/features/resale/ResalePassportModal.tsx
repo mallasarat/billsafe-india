@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { AttachmentBlob, Deadline, PurchaseRecord, RedactionBox, ServiceLog } from '../../db/types';
-import { db } from '../../db/schema';
+import { db, getOrCreateDeviceId } from '../../db/schema';
+import { getCurrentSupabaseUser } from '../supabase/supabaseAuth';
+import { enqueueOutboxMutations, stampSyncMetadata } from '../supabase/syncEngine';
 import {
   DEFAULT_AUTO_REDACTION_BOXES,
   buildResalePassportSummary,
@@ -121,14 +123,39 @@ export const ResalePassportModal: React.FC<ResalePassportModalProps> = ({
     });
   };
 
+  const saveRedactionBoxes = async (next: RedactionBox[]) => {
+    if (!invoiceImage) return;
+    const now = new Date().toISOString();
+    const deviceId = await getOrCreateDeviceId(db);
+    const userId = getCurrentSupabaseUser()?.uid ?? invoiceImage.userId;
+    const latest = (await db.attachments.get(invoiceImage.id)) ?? invoiceImage;
+    const updated = stampSyncMetadata(
+      { ...latest, redactionBoxes: next },
+      { deviceId, userId, nowIso: now, deletedAt: latest.deletedAt ?? null, fallbackCreatedAt: latest.capturedAt },
+    );
+    await db.transaction('rw', [db.attachments, db.syncOutbox], async () => {
+      await db.attachments.put(updated);
+      await enqueueOutboxMutations(
+        [
+          {
+            table: 'attachments',
+            recordId: updated.id,
+            operation: 'upsert',
+            updatedAt: updated.updatedAt!,
+          },
+        ],
+        db,
+        now,
+      );
+    });
+    await onChanged?.();
+  };
+
   const handlePointerUp = async () => {
     if (previewBox && previewBox.width > 0.02 && previewBox.height > 0.015) {
       const next = [...boxes, previewBox];
       setBoxes(next);
-      if (invoiceImage) {
-        await db.attachments.update(invoiceImage.id, { redactionBoxes: next });
-        await onChanged?.();
-      }
+      await saveRedactionBoxes(next);
     }
     setDragStart(null);
     setPreviewBox(null);
@@ -136,12 +163,7 @@ export const ResalePassportModal: React.FC<ResalePassportModalProps> = ({
 
   const handleResetBoxes = async () => {
     setBoxes(DEFAULT_AUTO_REDACTION_BOXES);
-    if (invoiceImage) {
-      await db.attachments.update(invoiceImage.id, {
-        redactionBoxes: DEFAULT_AUTO_REDACTION_BOXES,
-      });
-      await onChanged?.();
-    }
+    await saveRedactionBoxes(DEFAULT_AUTO_REDACTION_BOXES);
   };
 
   const handleExport = async (format: 'png' | 'pdf') => {

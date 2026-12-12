@@ -379,14 +379,17 @@ describe('CaptureVerifyScreen Camera Autofill', () => {
     expect(saved?.tags).toEqual(['kitchen']);
     expect(saved?.createdAt).toBe('2026-01-10T10:00:00.000Z');
 
-    const remainingAttachments = await db.attachments.where('purchaseId').equals('edit-p-1').toArray();
-    expect(remainingAttachments.map((a) => a.id)).toEqual(['att-keep']);
+    const allAttachments = await db.attachments.where('purchaseId').equals('edit-p-1').toArray();
+    expect(allAttachments.filter((a) => !a.deletedAt).map((a) => a.id)).toEqual(['att-keep']);
+    expect(allAttachments.find((a) => a.id === 'att-remove')?.deletedAt).toBeTruthy();
 
-    const updatedDeadlines = await db.deadlines.where('purchaseId').equals('edit-p-1').toArray();
-    expect(updatedDeadlines.find((d) => d.id === 'dl-preset')).toBeUndefined();
-    expect(updatedDeadlines.find((d) => d.id === 'dl-custom')).toBeTruthy();
+    const allDeadlines = await db.deadlines.where('purchaseId').equals('edit-p-1').toArray();
+    const activeDeadlines = allDeadlines.filter((d) => !d.deletedAt);
+    expect(allDeadlines.find((d) => d.id === 'dl-preset')?.deletedAt).toBeTruthy();
+    expect(activeDeadlines.find((d) => d.id === 'dl-preset')).toBeUndefined();
+    expect(activeDeadlines.find((d) => d.id === 'dl-custom')).toBeTruthy();
     expect(
-      updatedDeadlines.find((d) => d.type === 'warranty')?.dueDate,
+      activeDeadlines.find((d) => d.type === 'warranty')?.dueDate,
     ).toBe('2027-06-15');
   });
 
@@ -512,5 +515,75 @@ describe('CaptureVerifyScreen Camera Autofill', () => {
         value: origMediaDevices,
       });
     }
+  });
+
+  it('shows OCR progress bar, lazy-loads Hindi OCR on language toggle, displays confidence hints, and validates GSTIN format & checksum locally', async () => {
+    let resolveScan: (value: unknown) => void = () => {};
+    mockRunDocumentOcr.mockImplementationOnce(
+      (_file: File, onProgress?: (pct: number, status: string) => void) =>
+        new Promise((resolve) => {
+          onProgress?.(42, 'Lazy-loading English + Hindi OCR data...');
+          resolveScan = resolve;
+        }),
+    );
+
+    render(<CaptureVerifyScreen onSaved={vi.fn()} />);
+
+    // Switch to English + Hindi before upload
+    fireEvent.click(screen.getByRole('button', { name: /EN \+ हिन्दी/i }));
+
+    const fileInput = screen.getByLabelText(/Add files \(all bill formats\)/i) as HTMLInputElement;
+    const thermalImg = new File(['thermal-bytes'], 'thermal-bill.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [thermalImg] } });
+
+    // Live progress bar renders with status and percentage
+    const progressBar = await screen.findByRole('progressbar', { name: /OCR scan progress/i });
+    expect(progressBar.getAttribute('aria-valuenow')).toBe('42');
+    expect(mockRunDocumentOcr).toHaveBeenCalledWith(
+      thermalImg,
+      expect.any(Function),
+      expect.objectContaining({ language: 'eng+hin' }),
+    );
+
+    const validDigit = computeGstinCheckDigit('27AAACR5055K1Z');
+    const badDigit = validDigit === '0' ? '1' : '0';
+    const badGstin = `27AAACR5055K1Z${badDigit}`;
+    const scannedText = `
+      Sold By: Reliance Digital
+      GSTIN: ${badGstin}
+      Date: 11/09/2026
+      Grand Total: Rs. 21,500.00
+    `;
+    resolveScan({
+      rawText: scannedText,
+      barcodes: [],
+      extraction: parseIndianInvoiceText(scannedText, { ocrConfidence: 84 }),
+      source: 'image_ocr',
+      language: 'eng+hin',
+      confidenceScore: 84,
+      durationMs: 210,
+    });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Seller 15-Char GSTIN/i) as HTMLInputElement).value).toBe(badGstin);
+    });
+
+    // Confidence hints appear on editable review fields
+    expect(screen.getByText(/Matched seller confidently/i)).toBeTruthy();
+    expect(screen.getByText(/Matched labeled invoice date/i)).toBeTruthy();
+    expect(screen.getByText(/Matched grand total payable/i)).toBeTruthy();
+
+    // Local GSTIN checksum failure is flagged inline
+    const gstinStatus = screen.getByTestId('gstin-validation-status');
+    expect(gstinStatus.textContent).toMatch(/failed checksum/i);
+
+    // Editing to short invalid format updates inline validation
+    const gstinInput = screen.getByLabelText(/Seller 15-Char GSTIN/i);
+    fireEvent.change(gstinInput, { target: { value: '27AAACR' } });
+    expect(gstinStatus.textContent).toMatch(/Incomplete GSTIN/i);
+
+    // Correcting to valid GSTIN passes local format + checksum check
+    fireEvent.change(gstinInput, { target: { value: VALID_GSTIN } });
+    expect(gstinStatus.textContent).toMatch(/Valid 15-char GSTIN format & checksum verified locally/i);
   });
 });

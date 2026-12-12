@@ -1,4 +1,4 @@
-export type OcrDocumentMode = 'bill' | 'box_label';
+export type OcrDocumentMode = 'bill' | 'thermal' | 'box_label';
 
 export interface PreprocessedImageResult {
   image: Blob;
@@ -8,6 +8,8 @@ export interface PreprocessedImageResult {
   scaleFactor: number;
   skewDegrees: number;
   invertedPolarity: boolean;
+  contrastStretched?: boolean;
+  illuminationNormalized?: boolean;
   durationMs: number;
 }
 
@@ -88,7 +90,196 @@ export function denoiseGrayscale3x3(
 }
 
 /**
- * Estimates skew angle (-8° to +8°) by maximizing horizontal dark-ink projection variance.
+ * Measures grayscale dynamic range using a 256-bin histogram so faded thermal
+ * receipts can be detected without amplifying completely flat/blank regions.
+ */
+export function measureGrayscaleContrast(gray: Uint8ClampedArray): {
+  p02: number;
+  p50: number;
+  p98: number;
+  span: number;
+  isLowContrast: boolean;
+} {
+  const len = gray.length;
+  if (len === 0) {
+    return { p02: 0, p50: 0, p98: 0, span: 0, isLowContrast: false };
+  }
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < len; i += 1) {
+    hist[gray[i]] += 1;
+  }
+
+  const target02 = Math.max(0, Math.floor(len * 0.02));
+  const target50 = Math.floor(len * 0.5);
+  const target98 = Math.min(len - 1, Math.floor(len * 0.98));
+
+  let cumulative = 0;
+  let p02 = 0;
+  let p50 = 0;
+  let p98 = 255;
+  let found02 = false;
+  let found50 = false;
+
+  for (let v = 0; v < 256; v += 1) {
+    cumulative += hist[v];
+    if (!found02 && cumulative > target02) {
+      p02 = v;
+      found02 = true;
+    }
+    if (!found50 && cumulative > target50) {
+      p50 = v;
+      found50 = true;
+    }
+    if (cumulative > target98) {
+      p98 = v;
+      break;
+    }
+  }
+
+  const span = Math.max(0, p98 - p02);
+  return {
+    p02,
+    p50,
+    p98,
+    span,
+    isLowContrast: span >= 8 && span < 125,
+  };
+}
+
+/**
+ * Flattens uneven phone-camera shadows and thermal-paper illumination gradients
+ * by dividing out a wide local background estimate when paper is light (p50 >= 95).
+ * Preserves dark metallic appliance rating plates (p50 < 95) for polarity inversion.
+ */
+export function normalizeIlluminationGrayscale(
+  gray: Uint8ClampedArray,
+  width: number,
+  height: number,
+  windowRadius?: number,
+): { normalized: Uint8ClampedArray; applied: boolean } {
+  const len = width * height;
+  if (len === 0 || width < 8 || height < 8) {
+    return { normalized: new Uint8ClampedArray(gray), applied: false };
+  }
+
+  const stats = measureGrayscaleContrast(gray);
+  if (stats.p50 < 95) {
+    return { normalized: new Uint8ClampedArray(gray), applied: false };
+  }
+
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
+  for (let y = 1; y <= height; y += 1) {
+    let rowSum = 0;
+    const srcOffset = (y - 1) * width;
+    const dstOffset = y * stride;
+    const prevOffset = (y - 1) * stride;
+    for (let x = 1; x <= width; x += 1) {
+      rowSum += gray[srcOffset + x - 1];
+      integral[dstOffset + x] = integral[prevOffset + x] + rowSum;
+    }
+  }
+
+  const radius =
+    windowRadius ?? Math.min(72, Math.max(16, Math.round(Math.min(width, height) * 0.06)));
+  const out = new Uint8ClampedArray(len);
+
+  for (let y = 0; y < height; y += 1) {
+    const y1 = Math.max(0, y - radius);
+    const y2 = Math.min(height - 1, y + radius);
+    const topOffset = y1 * stride;
+    const bottomOffset = (y2 + 1) * stride;
+    const rowOffset = y * width;
+
+    for (let x = 0; x < width; x += 1) {
+      const x1 = Math.max(0, x - radius);
+      const x2 = Math.min(width - 1, x + radius);
+      const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+      const localMean =
+        (integral[bottomOffset + x2 + 1] -
+          integral[topOffset + x2 + 1] -
+          integral[bottomOffset + x1] +
+          integral[topOffset + x1]) /
+        count;
+      const bg = Math.max(32, gray[rowOffset + x], localMean);
+      const scaled = Math.round((gray[rowOffset + x] / bg) * 225);
+      out[rowOffset + x] = scaled > 255 ? 255 : scaled < 0 ? 0 : scaled;
+    }
+  }
+
+  return { normalized: out, applied: true };
+}
+
+/**
+ * Percentile contrast stretching with optional midtone gamma boost tailored for
+ * faded thermal paper ink (e.g. faint gray strokes 145-175 on 200+ off-white paper).
+ */
+export function stretchContrastGrayscale(
+  gray: Uint8ClampedArray,
+  options?: { lowPercentile?: number; highPercentile?: number; gamma?: number },
+): { stretched: Uint8ClampedArray; applied: boolean; pLow: number; pHigh: number } {
+  const len = gray.length;
+  if (len === 0) {
+    return { stretched: new Uint8ClampedArray(0), applied: false, pLow: 0, pHigh: 0 };
+  }
+
+  const lowPct = options?.lowPercentile ?? 0.015;
+  const highPct = options?.highPercentile ?? 0.97;
+  const gamma = options?.gamma ?? 1.2;
+
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < len; i += 1) {
+    hist[gray[i]] += 1;
+  }
+
+  const lowTarget = Math.max(0, Math.floor(len * lowPct));
+  const highTarget = Math.min(len - 1, Math.floor(len * highPct));
+  let cum = 0;
+  let pLow = 0;
+  let pHigh = 255;
+  let gotLow = false;
+
+  for (let v = 0; v < 256; v += 1) {
+    cum += hist[v];
+    if (!gotLow && cum > lowTarget) {
+      pLow = v;
+      gotLow = true;
+    }
+    if (cum > highTarget) {
+      pHigh = v;
+      break;
+    }
+  }
+
+  const span = pHigh - pLow;
+  if (span < 10) {
+    return { stretched: new Uint8ClampedArray(gray), applied: false, pLow, pHigh };
+  }
+
+  // Build 256-entry LUT so stretching full-res images runs in ~1ms
+  const lut = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v += 1) {
+    if (v <= pLow) {
+      lut[v] = 0;
+    } else if (v >= pHigh) {
+      lut[v] = 255;
+    } else {
+      const t = (v - pLow) / span;
+      const adjusted = gamma === 1 ? t : Math.pow(t, gamma);
+      lut[v] = Math.min(255, Math.max(0, Math.round(adjusted * 255)));
+    }
+  }
+
+  const stretched = new Uint8ClampedArray(len);
+  for (let i = 0; i < len; i += 1) {
+    stretched[i] = lut[gray[i]];
+  }
+
+  return { stretched, applied: true, pLow, pHigh };
+}
+
+/**
+ * Estimates skew angle (-12° to +12°) by maximizing horizontal dark-ink projection variance.
  * Runs on a downsampled proxy for sub-15ms execution in mobile WebViews.
  */
 export function estimateSkewAngleDegrees(
@@ -113,7 +304,7 @@ export function estimateSkewAngleDegrees(
       sum += val;
     }
   }
-  const thresh = Math.max(20, sum / sample.length - 12);
+  const thresh = Math.max(20, sum / sample.length - 10);
   const inkPoints: Array<{ x: number; y: number }> = [];
   const cx = sw / 2;
   const cy = sh / 2;
@@ -147,8 +338,8 @@ export function estimateSkewAngleDegrees(
   let bestDeg = 0;
   let bestScore = scoreAngle(0);
 
-  // Coarse search: -8°..+8° step 1°
-  for (let deg = -8; deg <= 8; deg += 1) {
+  // Coarse search: -12°..+12° step 1°
+  for (let deg = -12; deg <= 12; deg += 1) {
     if (deg === 0) continue;
     const s = scoreAngle(deg);
     if (s > bestScore) {
@@ -257,12 +448,14 @@ function grayscaleToRgba(gray: Uint8ClampedArray, rgbaOut: Uint8ClampedArray): v
 }
 
 /**
- * Full client-side image preprocessing pipeline tailored for Indian invoices & box labels:
+ * Full client-side image preprocessing pipeline tailored for Indian invoices,
+ * faded thermal POS rolls, and box labels:
  * 1. EXIF-aware decode & DPI upscaling (>= 2200px long edge)
  * 2. Luminance grayscale conversion
  * 3. 3x3 cross-median despeckling
- * 4. Horizontal-projection deskewing
- * 5. Integral-image adaptive binarization (plus dark-label polarity inversion)
+ * 4. Illumination shadow normalization & thermal contrast stretching
+ * 5. Horizontal-projection deskewing (-12° to +12°)
+ * 6. Integral-image adaptive binarization (plus dark-label polarity inversion)
  * Falls back transparently to the raw Blob in headless/non-canvas test environments.
  */
 export async function preprocessImageForOcr(
@@ -281,6 +474,8 @@ export async function preprocessImageForOcr(
       scaleFactor: 1,
       skewDegrees: 0,
       invertedPolarity: false,
+      contrastStretched: false,
+      illuminationNormalized: false,
       durationMs: 0,
     };
   }
@@ -306,6 +501,8 @@ export async function preprocessImageForOcr(
         scaleFactor: 1,
         skewDegrees: 0,
         invertedPolarity: false,
+        contrastStretched: false,
+        illuminationNormalized: false,
         durationMs: 0,
       };
     }
@@ -321,15 +518,33 @@ export async function preprocessImageForOcr(
     const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
     const gray = rgbaToGrayscale(imgData.data, targetWidth, targetHeight);
     const denoised = denoiseGrayscale3x3(gray, targetWidth, targetHeight);
-    const skewDegrees = estimateSkewAngleDegrees(denoised, targetWidth, targetHeight);
 
-    let activeGray = denoised;
+    const contrastStats = measureGrayscaleContrast(denoised);
+    const isThermalLike = mode === 'thermal' || (mode === 'bill' && contrastStats.isLowContrast);
+
+    const { normalized: illumGray, applied: illuminationNormalized } =
+      mode === 'box_label'
+        ? { normalized: denoised, applied: false }
+        : normalizeIlluminationGrayscale(denoised, targetWidth, targetHeight);
+
+    const { stretched: enhancedGray, applied: contrastStretched } = stretchContrastGrayscale(
+      illumGray,
+      {
+        lowPercentile: isThermalLike ? 0.02 : 0.01,
+        highPercentile: isThermalLike ? 0.95 : 0.98,
+        gamma: isThermalLike ? 1.28 : 1.08,
+      },
+    );
+
+    const skewDegrees = estimateSkewAngleDegrees(enhancedGray, targetWidth, targetHeight);
+
+    let activeGray = enhancedGray;
     let activeW = targetWidth;
     let activeH = targetHeight;
 
     // Rotate canvas back by -skewDegrees if skew is significant
     if (skewDegrees !== 0) {
-      grayscaleToRgba(denoised, imgData.data);
+      grayscaleToRgba(enhancedGray, imgData.data);
       ctx.putImageData(imgData, 0, 0);
 
       const rotatedCanvas = document.createElement('canvas');
@@ -351,10 +566,10 @@ export async function preprocessImageForOcr(
       }
     }
 
-    // Box stickers often have harsher lighting/gloss gradients -> slightly stronger sensitivity
+    // Box stickers have dark/gloss gradients -> stronger sensitivity; thermal receipts benefit from lower delta threshold
     const { binary, invertedPolarity } = adaptiveBinarizeIntegral(activeGray, activeW, activeH, {
-      sensitivity: mode === 'box_label' ? 0.14 : 0.11,
-      minLocalDelta: mode === 'box_label' ? 9 : 7,
+      sensitivity: mode === 'box_label' ? 0.14 : isThermalLike ? 0.095 : 0.11,
+      minLocalDelta: mode === 'box_label' ? 9 : isThermalLike ? 6 : 7,
     });
 
     const finalData = ctx.createImageData(activeW, activeH);
@@ -373,6 +588,8 @@ export async function preprocessImageForOcr(
       scaleFactor,
       skewDegrees,
       invertedPolarity,
+      contrastStretched,
+      illuminationNormalized,
       durationMs: Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
       ),
@@ -386,6 +603,8 @@ export async function preprocessImageForOcr(
       scaleFactor: 1,
       skewDegrees: 0,
       invertedPolarity: false,
+      contrastStretched: false,
+      illuminationNormalized: false,
       durationMs: Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
       ),

@@ -67,6 +67,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
+      autoComplete="off"
       className="stagger-list"
       style={{
         display: 'flex',
@@ -95,9 +96,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </label>
           <input
             id="login-name"
+            name="billsafe_member_name"
             type="text"
             required
-            autoComplete="name"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="words"
+            spellCheck={false}
+            aria-autocomplete="none"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             placeholder="e.g. Rahul Sharma"
             value={name}
             onChange={(e) => {
@@ -113,10 +123,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </label>
           <input
             id="login-phone"
+            name="billsafe_member_phone"
             type="tel"
             inputMode="numeric"
             required
-            autoComplete="tel"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-autocomplete="none"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             maxLength={14}
             placeholder="10-digit mobile number"
             value={phone}

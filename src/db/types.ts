@@ -11,6 +11,36 @@ export type ItemCategory =
   | 'furniture_mattress'
   | 'other';
 
+export interface SyncMetadata {
+  userId?: string;
+  deviceId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  deletedAt?: string | null;
+  version?: number;
+  serverUpdatedAt?: string;
+}
+
+export type SyncableTableName =
+  | 'purchases'
+  | 'deadlines'
+  | 'handovers'
+  | 'serviceLogs'
+  | 'attachments';
+
+export interface SyncOutboxEntry {
+  id: string; // `${table}:${recordId}` coalescing key
+  table: SyncableTableName;
+  recordId: string;
+  operation: 'upsert' | 'delete';
+  updatedAt: string;
+  queuedAt: string;
+  attempts: number;
+  nextRetryAt: string;
+  lastError?: string;
+  status: 'pending' | 'failed';
+}
+
 export interface ProtectionPlan {
   providerName: string;
   policyNumber: string;
@@ -19,7 +49,7 @@ export interface ProtectionPlan {
   endDate: string; // YYYY-MM-DD
 }
 
-export interface PurchaseRecord {
+export interface PurchaseRecord extends SyncMetadata {
   id: string;
   productName: string;
   brandId?: string;
@@ -66,7 +96,7 @@ export interface RedactionBox {
   height: number;
 }
 
-export interface AttachmentBlob {
+export interface AttachmentBlob extends SyncMetadata {
   id: string;
   purchaseId: string;
   kind: AttachmentKind;
@@ -90,7 +120,7 @@ export type DeadlineType =
 
 export type DeadlineStatus = 'active' | 'completed' | 'expired';
 
-export interface Deadline {
+export interface Deadline extends SyncMetadata {
   id: string;
   purchaseId: string;
   type: DeadlineType;
@@ -110,7 +140,7 @@ export type RepairHandoverStatus =
   | 'escalated_nch'
   | 'escalated_ejagriti';
 
-export interface RepairHandover {
+export interface RepairHandover extends SyncMetadata {
   id: string;
   purchaseId: string;
   ticketNumber?: string;
@@ -128,7 +158,7 @@ export interface RepairHandover {
   updatedAt: string;
 }
 
-export interface ServiceLog {
+export interface ServiceLog extends SyncMetadata {
   id: string;
   purchaseId: string;
   deadlineId?: string;
@@ -155,17 +185,37 @@ export interface BrandSupport {
 
 export interface ReminderBackupState {
   id: 'singleton';
+  deviceId?: string;
   userName?: string;
   userPhone?: string;
   loggedInAt?: string;
   lastIcsExportAt?: string;
+  lastZipExportAt?: string;
   driveConnected: boolean;
   driveFileId?: string;
   driveRevision?: string;
   lastDriveSyncAt?: string;
   supabaseUserId?: string;
   supabaseLastSyncAt?: string;
+  supabaseSyncCursor?: string;
   forwardingEmail: string;
   onboardingCompleted: boolean;
   whatsappSyncToken?: string;
+  remindersEnabled?: boolean;
+  reminderLeadDays?: number[];
+  consumableNudgesEnabled?: boolean;
+  reminderPermissionStatus?: 'unknown' | 'granted' | 'denied' | 'calendar_fallback';
+  reminderPermissionExplainedAt?: string;
+  lastRescheduledAt?: string;
+  lastRescheduledAppVersion?: string;
+  storagePersisted?: boolean;
+  storageCheckedAt?: string;
+  backupReminderDismissedAt?: string;
+  appLockEnabled?: boolean;
+  appLockMode?: 'pin' | 'biometric';
+  appLockPinHash?: string;
+  appLockPinSalt?: string;
+  appLockTimeoutSeconds?: number;
+  keepOriginalImages?: boolean;
+  crashReportingEnabled?: boolean;
 }

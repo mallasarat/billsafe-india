@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Capacitor CLI & BridgeActivity reference these generated/template resources externally -->
+    <issue id="UnusedResources">
+        <ignore path="src/main/res/xml/config.xml" />
+        <ignore regexp="R\.string\.(package_name|custom_url_scheme)" />
+        <ignore regexp="R\.style\.AppTheme_NoActionBar" />
+    </issue>
+
+    <!-- Capacitor splash assets across landscape/portrait densities -->
+    <issue id="IconDipSize">
+        <ignore regexp="splash\.png" />
+    </issue>
+
+    <!-- Keep pinned Gradle 9.8.2 compatible with AGP 9.5.3 offline/CI cache -->
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+</lint>

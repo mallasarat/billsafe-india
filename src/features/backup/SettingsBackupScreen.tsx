@@ -16,6 +16,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { db, getOrCreateBackupState, wipeAllLocalData } from '../../db/schema';
 import type { ReminderBackupState } from '../../db/types';
@@ -150,7 +151,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
   );
 
   const [supabaseReady, setSupabaseReady] = useState<boolean>(() => isSupabaseConfigured());
-  const [showConfigForm, setShowConfigForm] = useState<boolean>(() => !isSupabaseConfigured());
+  const [showConfigForm, setShowConfigForm] = useState<boolean>(false);
   const [cfgUrl, setCfgUrl] = useState<string>(() => getSupabaseConfig().url);
   const [cfgAnonKey, setCfgAnonKey] = useState<string>(() => getSupabaseConfig().anonKey);
   const [cfgGoogleClientId, setCfgGoogleClientId] = useState<string>(
@@ -932,7 +933,31 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         </div>
       )}
 
-      {statusMessage && <div className="toast-banner">{statusMessage}</div>}
+      {statusMessage && (
+        <div role="status" className="toast-banner toast-floating">
+          <span className="text-wrap" style={{ flex: 1 }}>
+            {statusMessage}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setStatusMessage(null)}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--lime)',
+              padding: 2,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              flex: 'none',
+            }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <div className="section-kicker">Account</div>
 
       {/* Device Account Profile */}
       <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -965,25 +990,27 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
 
         {editingProfile ? (
           <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="field">
-              <label htmlFor="profile-name">Full Name</label>
-              <input
-                id="profile-name"
-                type="text"
-                required
-                value={profileName}
-                onChange={(e) => setProfileName(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="profile-phone">Phone Number</label>
-              <input
-                id="profile-phone"
-                type="tel"
-                required
-                value={profilePhone}
-                onChange={(e) => setProfilePhone(e.target.value)}
-              />
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="profile-name">Full Name</label>
+                <input
+                  id="profile-name"
+                  type="text"
+                  required
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="profile-phone">Phone Number</label>
+                <input
+                  id="profile-phone"
+                  type="tel"
+                  required
+                  value={profilePhone}
+                  onChange={(e) => setProfilePhone(e.target.value)}
+                />
+              </div>
             </div>
             <button type="submit" className="pill-btn pill-btn-dark pill-btn-sm" disabled={busy}>
               Save Profile
@@ -997,12 +1024,14 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         )}
       </GlassCard>
 
+      <div className="section-kicker">Alerts &amp; Backup</div>
+
       {/* Warranty & Consumable Local Notifications */}
       <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="row-between">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Bell size={17} color="var(--ink-primary)" />
-            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <Bell size={17} color="var(--ink-primary)" style={{ flex: 'none' }} />
+            <div className="h text-truncate" style={{ fontWeight: 700, fontSize: 16 }}>
               Warranty &amp; Reorder Reminders
             </div>
           </div>
@@ -1024,24 +1053,20 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
               : permStatus === 'granted'
                 ? 'Active'
                 : permStatus === 'calendar_fallback'
-                  ? 'Calendar Fallback'
+                  ? 'Calendar'
                   : permStatus === 'denied'
                     ? 'Denied'
-                    : 'Setup Needed'}
+                    : 'Setup'}
           </StatusTag>
         </div>
 
-        <div className="muted">
-          Offline alerts before warranty expiry and nudges for RO filters, AC service, and renewals.
-        </div>
-
         <div className="row-between" style={{ gap: 12 }}>
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 13.5 }}>
               Local Warranty &amp; Expiry Alerts
             </div>
             <div className="muted" style={{ fontSize: 12 }}>
-              Automatically rescheduled when bills change or after app updates
+              Offline reminders before warranty expiry
             </div>
           </div>
           <button
@@ -1058,12 +1083,12 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         </div>
 
         <div className="row-between" style={{ gap: 12 }}>
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 13.5 }}>
               Consumable &amp; Service Reorder Nudges
             </div>
             <div className="muted" style={{ fontSize: 12 }}>
-              Remind when periodic filter replacements or AMC services come due
+              Filter replacements &amp; periodic AMC checkups
             </div>
           </div>
           <button
@@ -1093,7 +1118,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                   aria-pressed={selected}
                   disabled={busy || !remindersEnabled}
                   className={`chip ${selected ? 'active' : ''}`}
-                  style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }}
+                  style={{ minHeight: 36, padding: '0 12px', fontSize: 12 }}
                   onClick={() => handleToggleLeadDay(day)}
                 >
                   {day}d before
@@ -1117,7 +1142,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             }}
           >
             <Bell size={13} />{' '}
-            {permStatus === 'granted' ? 'Review Alert Permission' : 'Enable Alert Permission'}
+            {permStatus === 'granted' ? 'Alert Permission' : 'Enable Permission'}
           </button>
           <button
             type="button"
@@ -1132,110 +1157,32 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         <div
           style={{
             display: 'flex',
-            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
             gap: 8,
             padding: '10px 12px',
             borderRadius: 16,
-            background: 'rgba(255, 224, 130, 0.32)',
-            border: '1px solid rgba(180, 120, 0, 0.25)',
-            fontSize: 12.5,
+            background: 'rgba(255, 224, 130, 0.3)',
+            border: '1px solid rgba(180, 120, 0, 0.22)',
+            fontSize: 12,
           }}
         >
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-            <AlertTriangle size={15} style={{ marginTop: 2, flex: 'none' }} color="#92400e" />
-            <div>
-              <strong>Battery-Saver Restriction Notice:</strong> On Xiaomi (MIUI/HyperOS), Samsung,
-              OnePlus, Oppo/Realme, and Vivo phones, aggressive battery savers can delay background
-              warranty alerts. Set BillSafe to <strong>Unrestricted</strong> in Android battery
-              settings.
-            </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flex: '1 1 200px' }}>
+            <AlertTriangle size={15} style={{ marginTop: 1, flex: 'none' }} color="#92400e" />
+            <span>
+              <strong>Battery-Saver Restriction Notice:</strong> Set BillSafe to{' '}
+              <strong>Unrestricted</strong> so alerts fire reliably.
+            </span>
           </div>
           <button
             type="button"
             className="pill-btn pill-btn-sm"
-            style={{ alignSelf: 'flex-start' }}
             onClick={handleOpenBatterySettings}
           >
             Open Android Battery Settings
           </button>
         </div>
-      </GlassCard>
-
-      {/* Feedback & Problem Report connected to Gmail */}
-      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="row-between">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Mail size={17} color="var(--ink-primary)" />
-            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
-              Send Feedback
-            </div>
-          </div>
-          <StatusTag tone="lavender">Gmail</StatusTag>
-        </div>
-
-        <div className="muted">
-          Let us know what problem you faced or what isn&apos;t working. Sends directly via Gmail.
-        </div>
-
-        <form onSubmit={handleSendFeedback} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="field">
-            <label htmlFor="feedback-category">Problem Type</label>
-            <select
-              id="feedback-category"
-              value={feedbackCategory}
-              onChange={(e) => setFeedbackCategory(e.target.value)}
-            >
-              {FEEDBACK_CATEGORIES.map((category) => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="feedback-problem">What&apos;s the problem?</label>
-            <textarea
-              id="feedback-problem"
-              rows={3}
-              placeholder="Describe what went wrong, which screen you were on, and what you expected..."
-              value={feedbackProblem}
-              onChange={(e) => setFeedbackProblem(e.target.value)}
-            />
-          </div>
-
-          <label
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12.5,
-              color: 'var(--ink-secondary)',
-              cursor: 'pointer',
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={feedbackIncludeContext}
-              onChange={(e) => setFeedbackIncludeContext(e.target.checked)}
-            />
-            <span>Include account name, phone &amp; app diagnostics</span>
-          </label>
-
-          <div
-            className="text-wrap"
-            style={{
-              fontSize: 12,
-              color: 'var(--ink-secondary)',
-            }}
-          >
-            Connected to Gmail: <strong>{DEFAULT_FEEDBACK_GMAIL}</strong>
-          </div>
-
-          <button type="submit" className="pill-btn pill-btn-dark">
-            <Mail size={14} /> Send Feedback via Gmail
-          </button>
-        </form>
       </GlassCard>
 
       {/* Supabase Postgres + Storage + Realtime Sync */}
@@ -1248,10 +1195,10 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <StatusTag tone={supabaseUser ? 'lime' : supabaseReady ? 'lavender' : 'amber'}>
                 {supabaseUser
-                  ? 'Live sync active'
+                  ? 'Live sync'
                   : supabaseReady
-                    ? 'Ready to sign in'
-                    : 'Setup needed'}
+                    ? 'Ready'
+                    : 'Not configured'}
               </StatusTag>
               <button
                 type="button"
@@ -1264,9 +1211,8 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             </div>
           </div>
 
-          <div className="muted">
-            Sync structured bills, warranty deadlines, repair history (Postgres), and receipt photos
-            / PDFs (<code>receipt-vault</code> Storage · 1 GB free tier) with Row Level Security.
+          <div className="muted" style={{ fontSize: 12 }}>
+            Private multi-device sync for bills, deadlines, and receipt files.
           </div>
 
           {showConfigForm && (
@@ -1306,7 +1252,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
               </div>
               <div className="field">
                 <label htmlFor="supabase-google-client">
-                  Google OAuth Web Client ID (optional, for 1-tap Android Sign-In)
+                  Google OAuth Web Client ID (optional)
                 </label>
                 <input
                   id="supabase-google-client"
@@ -1351,14 +1297,14 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                 >
                   <UserCheck size={16} color="var(--ink-primary)" />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                    <div className="text-truncate" style={{ fontWeight: 700, fontSize: 13.5 }}>
                       {supabaseUser.email || supabaseUser.displayName || 'Authenticated User'}
                     </div>
                     <div className="muted" style={{ fontSize: 11.5 }}>
                       {cloudSummary
-                        ? `Cloud vault: ${cloudSummary.itemCount} items · ${formatInrFromPaise(cloudSummary.totalAmountMinor)} · ${cloudSummary.attachmentCount} files (${formatStorageSize(cloudSummary.totalStorageBytes)})`
+                        ? `${cloudSummary.itemCount} items · ${formatInrFromPaise(cloudSummary.totalAmountMinor)} · ${cloudSummary.attachmentCount} files (${formatStorageSize(cloudSummary.totalStorageBytes)})`
                         : backupState.supabaseLastSyncAt
-                          ? `Last synced ${new Date(backupState.supabaseLastSyncAt).toLocaleString()}`
+                          ? `Synced ${new Date(backupState.supabaseLastSyncAt).toLocaleString()}`
                           : 'Ready to sync'}
                     </div>
                   </div>
@@ -1367,19 +1313,19 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                 <div className="row-wrap">
                   <button
                     type="button"
-                    className="pill-btn pill-btn-dark"
+                    className="pill-btn pill-btn-dark pill-btn-sm"
                     disabled={busy}
                     onClick={handleSupabaseSync}
                   >
-                    <CloudUpload size={14} /> Sync Vault &amp; Receipts
+                    <CloudUpload size={14} /> Sync Now
                   </button>
                   <button
                     type="button"
-                    className="pill-btn"
+                    className="pill-btn pill-btn-sm"
                     disabled={busy}
                     onClick={handleSupabaseRestore}
                   >
-                    <CloudDownload size={14} /> Restore from Cloud
+                    <CloudDownload size={14} /> Restore
                   </button>
                   <button
                     type="button"
@@ -1393,40 +1339,42 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
               </>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div className="field">
-                  <label htmlFor="supabase-email">Account Email</label>
-                  <input
-                    id="supabase-email"
-                    type="email"
-                    placeholder="you@example.com"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    autoComplete="email"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="supabase-password">Password (min 6 chars)</label>
-                  <input
-                    id="supabase-password"
-                    type="password"
-                    placeholder="••••••••"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    autoComplete="current-password"
-                  />
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label htmlFor="supabase-email">Account Email</label>
+                    <input
+                      id="supabase-email"
+                      type="email"
+                      placeholder="you@example.com"
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      autoComplete="email"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="supabase-password">Password (min 6)</label>
+                    <input
+                      id="supabase-password"
+                      type="password"
+                      placeholder="••••••••"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      autoComplete="current-password"
+                    />
+                  </div>
                 </div>
                 <div className="row-wrap">
                   <button
                     type="button"
-                    className="pill-btn pill-btn-dark"
+                    className="pill-btn pill-btn-dark pill-btn-sm"
                     disabled={busy}
                     onClick={() => handleSupabaseSignIn('signin')}
                   >
-                    Sign In to Sync
+                    Sign In
                   </button>
                   <button
                     type="button"
-                    className="pill-btn pill-btn-lime"
+                    className="pill-btn pill-btn-lime pill-btn-sm"
                     disabled={busy}
                     onClick={() => handleSupabaseSignIn('signup')}
                   >
@@ -1434,7 +1382,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                   </button>
                   <button
                     type="button"
-                    className="pill-btn"
+                    className="pill-btn pill-btn-sm"
                     disabled={busy}
                     onClick={handleSupabaseGoogleSignIn}
                   >
@@ -1447,14 +1395,13 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                       disabled={busy}
                       onClick={handleResendConfirmation}
                     >
-                      Resend Confirmation Email
+                      Resend Confirmation
                     </button>
                   )}
                 </div>
                 {authCapabilities && !authCapabilities.googleEnabled && (
                   <div className="muted" style={{ fontSize: 11.5 }}>
-                    Email/Password sign-in is active. To enable Google Sign-In, turn on Google in
-                    Supabase Dashboard -&gt; Authentication -&gt; Providers.
+                    Email/Password sign-in active. Enable Google in Supabase Auth Providers to use Google Sign-In.
                   </div>
                 )}
               </div>
@@ -1467,48 +1414,20 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
           {t('settings.backupTitle')}
         </div>
-        <div className="muted">
-          Manual archive snapshots for extra safety. Supabase handles live multi-device sync;
-          manual restore merges older backups without overwriting newer live records.
+        <div className="muted" style={{ fontSize: 12 }}>
+          Export offline ZIP archives or back up manually to Google Drive.
         </div>
 
-        <div className="row-wrap">
+        <div className="form-grid-2">
           <button
             type="button"
-            className="pill-btn pill-btn-dark"
-            disabled={busy}
-            onClick={handleDriveBackup}
-          >
-            <Cloud size={14} />{' '}
-            {backupState.driveConnected ? t('settings.driveSyncNow') : t('settings.driveConnect')}
-          </button>
-          <button
-            type="button"
-            className="pill-btn"
-            disabled={busy}
-            onClick={handleDriveRestore}
-          >
-            Restore Manual Backup
-          </button>
-        </div>
-
-        {!isGoogleDriveConfigured() && (
-          <div className="muted">
-            Note: Set <code>VITE_GOOGLE_CLIENT_ID</code> to enable manual Google Drive{' '}
-            <code>drive.file</code> backup/restore. Local ZIP export/restore works 100% offline right now.
-          </div>
-        )}
-
-        <div className="row-wrap">
-          <button
-            type="button"
-            className="pill-btn"
+            className="pill-btn pill-btn-dark pill-btn-sm"
             disabled={busy}
             onClick={handleExportZip}
           >
             <Download size={14} /> {t('settings.zipExport')}
           </button>
-          <label className="pill-btn" style={{ cursor: 'pointer' }}>
+          <label className="pill-btn pill-btn-sm" style={{ cursor: 'pointer' }}>
             <Upload size={14} /> {t('settings.zipImport')}
             <input
               type="file"
@@ -1520,94 +1439,45 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
               }}
             />
           </label>
+          <button
+            type="button"
+            className="pill-btn pill-btn-sm"
+            disabled={busy}
+            onClick={handleDriveBackup}
+          >
+            <Cloud size={14} />{' '}
+            {backupState.driveConnected ? t('settings.driveSyncNow') : t('settings.driveConnect')}
+          </button>
+          <button
+            type="button"
+            className="pill-btn pill-btn-sm"
+            disabled={busy}
+            onClick={handleDriveRestore}
+          >
+            Restore Manual Backup
+          </button>
         </div>
 
+        {!isGoogleDriveConfigured() && (
+          <div className="muted" style={{ fontSize: 11.5 }}>
+            Local ZIP backup works 100% offline. Set <code>VITE_GOOGLE_CLIENT_ID</code> to enable Google Drive.
+          </div>
+        )}
+
         {(backupState.lastZipExportAt || backupState.lastDriveSyncAt) && (
-          <div className="muted" style={{ fontSize: 12 }}>
+          <div className="muted" style={{ fontSize: 11.5 }}>
             {backupState.lastZipExportAt
-              ? `Last ZIP export: ${new Date(backupState.lastZipExportAt).toLocaleString()}`
+              ? `Last ZIP: ${new Date(backupState.lastZipExportAt).toLocaleString()}`
               : ''}
             {backupState.lastZipExportAt && backupState.lastDriveSyncAt ? ' · ' : ''}
             {backupState.lastDriveSyncAt
-              ? `Last Drive backup: ${new Date(backupState.lastDriveSyncAt).toLocaleString()}`
+              ? `Last Drive: ${new Date(backupState.lastDriveSyncAt).toLocaleString()}`
               : ''}
           </div>
         )}
       </GlassCard>
 
-      {/* Storage Safety & Client-Side Compression */}
-      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div className="row-between">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <HardDrive size={17} color="var(--ink-primary)" />
-            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
-              Storage Safety &amp; Image Compression
-            </div>
-          </div>
-          <StatusTag
-            tone={
-              storageStatus?.persisted || backupState.storagePersisted
-                ? 'mint'
-                : storageStatus?.supported === false
-                  ? 'lavender'
-                  : 'amber'
-            }
-          >
-            {storageStatus?.persisted || backupState.storagePersisted
-              ? 'Persistent'
-              : storageStatus?.supported === false
-                ? 'Unavailable'
-                : 'Best-Effort'}
-          </StatusTag>
-        </div>
-
-        <div className="muted" style={{ fontSize: 12.5 }}>
-          {storageStatus?.persisted || backupState.storagePersisted
-            ? 'IndexedDB vault is marked persistent so the OS will not auto-evict your bills.'
-            : 'Request persistent storage to prevent the browser or OS from clearing local IndexedDB under low-disk pressure.'}
-          {storageStatus?.usageBytes !== undefined
-            ? ` · ${formatStorageSize(storageStatus.usageBytes)}${
-                storageStatus.quotaBytes
-                  ? ` of ${formatStorageSize(storageStatus.quotaBytes)} used`
-                  : ' used'
-              }`
-            : ''}
-        </div>
-
-        <div className="row-wrap">
-          <button
-            type="button"
-            className="pill-btn pill-btn-sm"
-            disabled={busy}
-            onClick={handleRequestPersistentStorage}
-          >
-            <HardDrive size={13} /> Request Persistent Storage
-          </button>
-        </div>
-
-        <div className="row-between" style={{ gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-              Keep Original Uncompressed Images
-            </div>
-            <div className="muted" style={{ fontSize: 12 }}>
-              Off by default: photos are compressed (max 1600px, JPEG 82%) before saving and before
-              Supabase upload. Turn on only to keep raw originals.
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={keepOriginalImages}
-            aria-label="Keep original uncompressed images"
-            className="glass-switch"
-            disabled={busy}
-            onClick={handleToggleKeepOriginalImages}
-          >
-            <span className="glass-switch-knob" />
-          </button>
-        </div>
-      </GlassCard>
+      <div className="section-kicker">Security &amp; Storage</div>
 
       {/* Optional App Lock (Salted PIN Hash + Biometric) */}
       <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1633,7 +1503,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
               Require Unlock on App Resume
             </div>
             <div className="muted" style={{ fontSize: 12 }}>
-              PIN is stored only as a salted cryptographic hash — never plain text.
+              Protected with salted cryptographic PIN hash
             </div>
           </div>
           <button
@@ -1658,7 +1528,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                   type="button"
                   aria-pressed={pendingLockMode === 'pin'}
                   className={`chip ${pendingLockMode === 'pin' ? 'active' : ''}`}
-                  style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }}
+                  style={{ minHeight: 36, padding: '0 12px', fontSize: 12 }}
                   disabled={busy}
                   onClick={() => handleChangeAppLockMode('pin')}
                 >
@@ -1668,7 +1538,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
                   type="button"
                   aria-pressed={pendingLockMode === 'biometric'}
                   className={`chip ${pendingLockMode === 'biometric' ? 'active' : ''}`}
-                  style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }}
+                  style={{ minHeight: 36, padding: '0 12px', fontSize: 12 }}
                   disabled={busy || (biometricCap !== null && !biometricCap.available)}
                   onClick={() => handleChangeAppLockMode('biometric')}
                 >
@@ -1716,29 +1586,31 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
             <div style={{ fontWeight: 700, fontSize: 13 }}>
               {backupState.appLockPinHash ? 'Change App Lock PIN' : 'Set 4–8 Digit App Lock PIN'}
             </div>
-            <div className="field">
-              <label htmlFor="setup-pin">New PIN (4–8 digits)</label>
-              <input
-                id="setup-pin"
-                type="password"
-                inputMode="numeric"
-                maxLength={8}
-                placeholder="Enter 4–8 digit PIN"
-                value={pinDraft}
-                onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="setup-pin-confirm">Confirm PIN</label>
-              <input
-                id="setup-pin-confirm"
-                type="password"
-                inputMode="numeric"
-                maxLength={8}
-                placeholder="Re-enter PIN"
-                value={pinConfirmDraft}
-                onChange={(e) => setPinConfirmDraft(e.target.value.replace(/\D/g, ''))}
-              />
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="setup-pin">New PIN (4–8 digits)</label>
+                <input
+                  id="setup-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  placeholder="4–8 digits"
+                  value={pinDraft}
+                  onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="setup-pin-confirm">Confirm PIN</label>
+                <input
+                  id="setup-pin-confirm"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  placeholder="Re-enter PIN"
+                  value={pinConfirmDraft}
+                  onChange={(e) => setPinConfirmDraft(e.target.value.replace(/\D/g, ''))}
+                />
+              </div>
             </div>
             <div className="row-wrap">
               <button type="submit" className="pill-btn pill-btn-dark pill-btn-sm" disabled={busy}>
@@ -1783,10 +1655,79 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
         )}
       </GlassCard>
 
+      {/* Storage Safety & Client-Side Compression */}
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <HardDrive size={17} color="var(--ink-primary)" style={{ flex: 'none' }} />
+            <div className="h text-truncate" style={{ fontWeight: 700, fontSize: 16 }}>
+              Storage &amp; Compression
+            </div>
+          </div>
+          <StatusTag
+            tone={
+              storageStatus?.persisted || backupState.storagePersisted
+                ? 'mint'
+                : storageStatus?.supported === false
+                  ? 'lavender'
+                  : 'amber'
+            }
+          >
+            {storageStatus?.persisted || backupState.storagePersisted
+              ? 'Persistent'
+              : storageStatus?.supported === false
+                ? 'Unavailable'
+                : 'Best-Effort'}
+          </StatusTag>
+        </div>
+
+        <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div className="muted" style={{ fontSize: 12, flex: '1 1 160px' }}>
+            {storageStatus?.usageBytes !== undefined
+              ? `${formatStorageSize(storageStatus.usageBytes)}${
+                  storageStatus.quotaBytes
+                    ? ` of ${formatStorageSize(storageStatus.quotaBytes)} used`
+                    : ' used'
+                }`
+              : 'Protect local IndexedDB from eviction'}
+          </div>
+          <button
+            type="button"
+            className="pill-btn pill-btn-sm"
+            disabled={busy}
+            onClick={handleRequestPersistentStorage}
+          >
+            <HardDrive size={13} /> Request Persistent Storage
+          </button>
+        </div>
+
+        <div className="row-between" style={{ gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Keep Original Uncompressed Images
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              Off by default (auto-compressed to 1600px JPEG)
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={keepOriginalImages}
+            aria-label="Keep original uncompressed images"
+            className="glass-switch"
+            disabled={busy}
+            onClick={handleToggleKeepOriginalImages}
+          >
+            <span className="glass-switch-knob" />
+          </button>
+        </div>
+      </GlassCard>
+
       {/* Privacy & Data Controls */}
       <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="row-between">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 15 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 15.5 }}>
             <Shield size={16} color="var(--ink-primary)" /> Privacy &amp; Data Controls
           </div>
           <StatusTag
@@ -1806,19 +1747,13 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
           </StatusTag>
         </div>
 
-        <div className="muted">
-          Local-first by default: bills and receipts stay on your device unless you sign in to sync
-          to your private Supabase Postgres &amp; Storage vault.
-        </div>
-
         <div className="row-between" style={{ gap: 12 }}>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 700, fontSize: 13.5 }}>
               Anonymous Crash Reporting (Opt-in)
             </div>
             <div className="muted" style={{ fontSize: 12 }}>
-              Off by default. When enabled, sends app crash stack traces with receipt images, store/product
-              names, GSTINs, emails, and phone numbers scrubbed.
+              Off by default. Personal info, images &amp; GSTINs are scrubbed.
             </div>
           </div>
           <button
@@ -1834,18 +1769,84 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({
           </button>
         </div>
 
-        <div style={{ fontSize: 12.5 }}>
-          <strong>{t('settings.grievanceLabel')}:</strong> grievance@billsafe.in
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ fontSize: 12 }}>
+            <strong>{t('settings.grievanceLabel')}:</strong> grievance@billsafe.in
+          </div>
+          <button
+            type="button"
+            className="pill-btn pill-btn-coral pill-btn-sm"
+            disabled={busy}
+            onClick={handleDpdpDeleteAll}
+          >
+            <Trash2 size={13} /> {t('settings.dpdpDelete')}
+          </button>
         </div>
-        <button
-          type="button"
-          className="pill-btn pill-btn-coral pill-btn-sm"
-          style={{ alignSelf: 'flex-start' }}
-          disabled={busy}
-          onClick={handleDpdpDeleteAll}
-        >
-          <Trash2 size={13} /> {t('settings.dpdpDelete')}
-        </button>
+      </GlassCard>
+
+      <div className="section-kicker">Support</div>
+
+      {/* Feedback & Problem Report connected to Gmail */}
+      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Mail size={17} color="var(--ink-primary)" />
+            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
+              Send Feedback
+            </div>
+          </div>
+          <StatusTag tone="lavender">Gmail</StatusTag>
+        </div>
+
+        <form onSubmit={handleSendFeedback} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="field">
+            <label htmlFor="feedback-category">Problem Type</label>
+            <select
+              id="feedback-category"
+              value={feedbackCategory}
+              onChange={(e) => setFeedbackCategory(e.target.value)}
+            >
+              {FEEDBACK_CATEGORIES.map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="feedback-problem">What&apos;s the problem?</label>
+            <textarea
+              id="feedback-problem"
+              rows={3}
+              placeholder="Describe what went wrong and what you expected..."
+              value={feedbackProblem}
+              onChange={(e) => setFeedbackProblem(e.target.value)}
+            />
+          </div>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 12,
+              color: 'var(--ink-secondary)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={feedbackIncludeContext}
+              onChange={(e) => setFeedbackIncludeContext(e.target.checked)}
+            />
+            <span>Include account &amp; diagnostics ({DEFAULT_FEEDBACK_GMAIL})</span>
+          </label>
+
+          <button type="submit" className="pill-btn pill-btn-dark">
+            <Mail size={14} /> Send Feedback via Gmail
+          </button>
+        </form>
       </GlassCard>
 
       <NotificationPermissionModal

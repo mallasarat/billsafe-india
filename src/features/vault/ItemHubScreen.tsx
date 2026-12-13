@@ -8,6 +8,7 @@ import {
   Upload,
   Trash2,
   Pencil,
+  X,
 } from 'lucide-react';
 import { db, getOrCreateBackupState, getOrCreateDeviceId } from '../../db/schema';
 import type {
@@ -320,7 +321,29 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
         }
       />
 
-      {statusMessage && <div className="toast-banner">{statusMessage}</div>}
+      {statusMessage && (
+        <div role="status" className="toast-banner toast-floating">
+          <span className="text-wrap" style={{ flex: 1 }}>
+            {statusMessage}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setStatusMessage(null)}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--lime)',
+              padding: 2,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              flex: 'none',
+            }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {/* Purchase & Expiry Summary Glass Card */}
       <GlassCard>
@@ -467,7 +490,7 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
                 <div style={{ fontWeight: 700, fontSize: 13 }}>
                   Log Service: {servicingDeadline.componentLabel}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div className="form-grid-2">
                   <div className="field">
                     <input
                       placeholder="Technician / Center"
@@ -615,10 +638,20 @@ export const ItemHubScreen: React.FC<ItemHubScreenProps> = ({
       </button>
 
       {/* Stored Proof Summary */}
-      <GlassCard style={{ padding: '12px 16px' }}>
+      <GlassCard style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="lab">
-          Stored proof ({attachments.length} files · {serviceLogs.length} services logged)
+          Stored proof ({attachments.length} {attachments.length === 1 ? 'file' : 'files'} ·{' '}
+          {serviceLogs.length} {serviceLogs.length === 1 ? 'service' : 'services'} logged)
         </div>
+        {attachments.length > 0 && (
+          <div className="row-wrap" style={{ gap: 6 }}>
+            {attachments.map((att) => (
+              <StatusTag key={att.id} tone="lavender">
+                {att.fileName || att.kind.replace(/_/g, ' ')}
+              </StatusTag>
+            ))}
+          </div>
+        )}
       </GlassCard>
     </div>
   );

@@ -61,7 +61,7 @@ captures/
 .externalNativeBuild
 .cxx/
 
-# Google Services (e.g. APIs or Firebase)
+# Exclude legacy Google Services config if present
 # google-services.json
 
 # Freeline

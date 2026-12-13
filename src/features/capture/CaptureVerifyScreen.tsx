@@ -1254,11 +1254,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
 
   return (
     <form onSubmit={handleSave} className="stagger-list" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Header (Scan.dc.html) */}
+      {/* Header */}
       <div className="row-between">
         <div>
           <div className="lab">{isEditing ? 'Edit vault bill' : 'At the counter'}</div>
-          <div className="h" style={{ fontSize: 27, fontWeight: 700, lineHeight: 1.15 }}>
+          <div className="h" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.15 }}>
             {isEditing ? 'Edit bill details' : 'Pakka Bill check'}
           </div>
         </div>
@@ -1277,11 +1277,48 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         )}
       </div>
 
+      {/* Mode Switcher */}
+      <div
+        className="glass"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 6,
+          padding: 5,
+          borderRadius: 'var(--radius-pill)',
+        }}
+      >
+        <button
+          type="button"
+          className={`pill-btn pill-btn-sm ${scanMode === 'bill' ? 'pill-btn-dark' : ''}`}
+          style={{
+            border: 'none',
+            background: scanMode === 'bill' ? 'var(--ink-primary)' : 'transparent',
+            color: scanMode === 'bill' ? 'var(--lime)' : 'var(--ink-secondary)',
+          }}
+          onClick={() => setScanMode('bill')}
+        >
+          Bill
+        </button>
+        <button
+          type="button"
+          className={`pill-btn pill-btn-sm ${scanMode === 'box_label' ? 'pill-btn-dark' : ''}`}
+          style={{
+            border: 'none',
+            background: scanMode === 'box_label' ? 'var(--ink-primary)' : 'transparent',
+            color: scanMode === 'box_label' ? 'var(--lime)' : 'var(--ink-secondary)',
+          }}
+          onClick={() => setScanMode('box_label')}
+        >
+          Box label
+        </button>
+      </div>
+
       {/* Scanner / Live Camera Viewfinder Card */}
       <GlassCard
         variant="hero"
         style={{
-          height: cameraOpen ? 304 : 210,
+          height: cameraOpen ? 290 : 196,
           padding: 0,
           transition: 'height 0.25s var(--ease-spring)',
         }}
@@ -1312,7 +1349,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                 position: 'absolute',
                 top: 12,
                 right: 12,
-                zIndex: 6,
+                zIndex: 7,
                 width: 38,
                 height: 38,
                 borderRadius: 19,
@@ -1352,22 +1389,22 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             style={{
               position: 'absolute',
               left: '50%',
-              top: 22,
-              width: 206,
-              height: 146,
+              top: 18,
+              width: 196,
+              height: 132,
               background: '#fff',
-              borderRadius: 8,
-              transform: 'translateX(-50%) rotate(-3deg)',
+              borderRadius: 10,
+              transform: 'translateX(-50%) rotate(-2.5deg)',
               boxShadow: 'var(--shadow-paper)',
               padding: 14,
             }}
             aria-hidden="true"
           >
-            <div style={{ height: 8, width: 90, background: '#cfcae0', borderRadius: 4 }} />
-            <div style={{ height: 6, width: 140, background: '#e3dff0', borderRadius: 3, marginTop: 10 }} />
-            <div style={{ height: 6, width: 120, background: '#e3dff0', borderRadius: 3, marginTop: 8 }} />
-            <div style={{ height: 6, width: 150, background: '#e3dff0', borderRadius: 3, marginTop: 8 }} />
-            <div className="h" style={{ marginTop: 14, fontSize: 20, fontWeight: 700, textAlign: 'right' }}>
+            <div style={{ height: 8, width: 86, background: '#cfcae0', borderRadius: 4 }} />
+            <div style={{ height: 6, width: 130, background: '#e3dff0', borderRadius: 3, marginTop: 10 }} />
+            <div style={{ height: 6, width: 112, background: '#e3dff0', borderRadius: 3, marginTop: 8 }} />
+            <div style={{ height: 6, width: 142, background: '#e3dff0', borderRadius: 3, marginTop: 8 }} />
+            <div className="h" style={{ marginTop: 10, fontSize: 19, fontWeight: 700, textAlign: 'right' }}>
               {amountMinor > 0 ? formatInrFromPaise(amountMinor) : '₹0'}
             </div>
           </div>
@@ -1391,7 +1428,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
                 position: 'absolute',
                 left: 54,
                 right: 54,
-                top: 96,
+                top: 86,
                 height: 3,
                 borderRadius: 2,
                 background: 'var(--lime)',
@@ -1403,41 +1440,27 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         )}
 
         {/* Viewfinder Corner Brackets */}
-        <div style={{ position: 'absolute', left: 20, top: 20, width: 28, height: 28, borderLeft: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderTop: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '10px 0 0 0', zIndex: 5, pointerEvents: 'none' }} />
-        <div style={{ position: 'absolute', right: 20, top: 20, width: 28, height: 28, borderRight: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderTop: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '0 10px 0 0', zIndex: 5, pointerEvents: 'none' }} />
-        <div style={{ position: 'absolute', left: 20, bottom: 56, width: 28, height: 28, borderLeft: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderBottom: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '0 0 0 10px', zIndex: 5, pointerEvents: 'none' }} />
-        <div style={{ position: 'absolute', right: 20, bottom: 56, width: 28, height: 28, borderRight: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderBottom: `4px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '0 0 10px 0', zIndex: 5, pointerEvents: 'none' }} />
+        <div style={{ position: 'absolute', left: 18, top: 18, width: 26, height: 26, borderLeft: `3.5px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderTop: `3.5px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '10px 0 0 0', zIndex: 5, pointerEvents: 'none' }} />
+        {!cameraOpen && (
+          <div style={{ position: 'absolute', right: 18, top: 18, width: 26, height: 26, borderRight: `3.5px solid ${isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderTop: `3.5px solid ${isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '0 10px 0 0', zIndex: 5, pointerEvents: 'none' }} />
+        )}
+        <div style={{ position: 'absolute', left: 18, bottom: 58, width: 26, height: 26, borderLeft: `3.5px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderBottom: `3.5px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '0 0 0 10px', zIndex: 5, pointerEvents: 'none' }} />
+        <div style={{ position: 'absolute', right: 18, bottom: 58, width: 26, height: 26, borderRight: `3.5px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderBottom: `3.5px solid ${cameraOpen || isScanningAny ? 'var(--lime)' : 'var(--ink-primary)'}`, borderRadius: '0 0 10px 0', zIndex: 5, pointerEvents: 'none' }} />
 
-        {/* Bottom Mode & Camera Controls */}
+        {/* Camera Action Bar */}
         <div
           style={{
             position: 'absolute',
             left: 0,
             right: 0,
-            bottom: 10,
+            bottom: 12,
             zIndex: 6,
             display: 'flex',
             justifyContent: 'center',
-            gap: 8,
-            padding: '0 12px',
+            gap: 10,
+            padding: '0 14px',
           }}
         >
-          <button
-            type="button"
-            className={`pill-btn pill-btn-sm ${scanMode === 'bill' ? 'pill-btn-dark' : ''}`}
-            style={scanMode === 'bill' ? { color: 'var(--lime)' } : undefined}
-            onClick={() => setScanMode('bill')}
-          >
-            Bill
-          </button>
-          <button
-            type="button"
-            className={`pill-btn pill-btn-sm ${scanMode === 'box_label' ? 'pill-btn-dark' : ''}`}
-            style={scanMode === 'box_label' ? { color: 'var(--lime)' } : undefined}
-            onClick={() => setScanMode('box_label')}
-          >
-            Box label
-          </button>
           {cameraOpen ? (
             <button
               type="button"
@@ -1445,7 +1468,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               disabled={cameraStatus === 'starting'}
               onClick={() => void handleCaptureFromLiveCamera()}
             >
-              <Camera size={13} /> Capture
+              <Camera size={14} /> Capture
             </button>
           ) : (
             <button
@@ -1454,11 +1477,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               style={{ color: 'var(--lime)' }}
               onClick={() => void startLiveCamera()}
             >
-              <Camera size={13} /> Start Camera
+              <Camera size={14} /> Start Camera
             </button>
           )}
           <label className="pill-btn pill-btn-sm pill-btn-lime" style={{ cursor: 'pointer' }}>
-            <Camera size={13} /> Snap
+            <Camera size={14} /> Snap
             <input
               type="file"
               accept="image/*"
@@ -1510,11 +1533,11 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 14 }}>Add files</div>
             <div className="muted text-truncate" style={{ fontSize: 12 }}>
-              All bill formats (PDF, JPG, PNG, WebP, HEIC, TXT, DOC)
+              PDF, JPG, PNG, HEIC or text bill
             </div>
           </div>
         </div>
-        <StatusTag tone="lavender">{attachments.length}/6 files</StatusTag>
+        <StatusTag tone="lavender">{attachments.length}/6</StatusTag>
         <input
           type="file"
           aria-label="Add files (all bill formats)"
@@ -1529,11 +1552,20 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         />
       </label>
 
-      {/* OCR Language (Lazy Hindi) + Thermal Contrast Boost + Live Progress */}
-      <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px' }}>
+      {/* Compact Scan Options Bar */}
+      <div
+        className="glass"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-subcard)',
+        }}
+      >
         <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <span className="lab">OCR Language:</span>
+            <span className="lab">OCR:</span>
             <button
               type="button"
               className={`pill-btn pill-btn-sm ${ocrLanguage === 'eng' ? 'pill-btn-dark' : ''}`}
@@ -1550,7 +1582,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               aria-pressed={ocrLanguage === 'eng+hin'}
               onClick={() => handleLanguageChange('eng+hin')}
             >
-              EN + हिन्दी (Lazy)
+              EN + हिन्दी
             </button>
           </div>
           {scanMode !== 'box_label' && (
@@ -1564,11 +1596,6 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               <Sparkles size={12} /> Faded / Thermal
             </button>
           )}
-        </div>
-        <div className="muted" style={{ fontSize: 11.5 }}>
-          {ocrLanguage === 'eng+hin'
-            ? 'Bilingual English + Hindi OCR active (Hindi language pack lazy-loaded in Web Worker).'
-            : 'Fast English OCR in Web Worker. Switch to EN + हिन्दी anytime to lazy-load Hindi.'}
         </div>
         {isScanningAny && primaryActiveJob && (
           <div
@@ -1603,7 +1630,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
           </div>
         )}
-      </GlassCard>
+      </div>
 
       {/* Attachment Category + Uploaded Files + Per-Scan Concurrent OCR Progress */}
       {(attachments.length > 0 || ocrNote || detectedBarcodes.length > 0) && (
@@ -1802,7 +1829,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             <ScanLine size={14} /> Extract MFG, Reg &amp; Serial
           </button>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div className="form-grid-2">
             <div className="field">
               <label htmlFor="mfg-month">MFG Date (YYYY-MM)</label>
               <input
@@ -1845,8 +1872,8 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
         </GlassCard>
       )}
 
-      {/* Live Pakka Bill Assessment + Confidence Summary (Scan.dc.html) */}
-      <GlassCard style={{ padding: '14px 16px' }}>
+      {/* Live Pakka Bill Assessment (Scan summary rows appear once OCR runs) */}
+      <GlassCard style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div
           style={{
             display: 'flex',
@@ -1855,111 +1882,113 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             background: pakkaBannerBg,
             borderLeft:
               pakkaAssessment.status === 'kacha_warning' ? '4px solid var(--violet)' : undefined,
-            borderRadius: 20,
+            borderRadius: 18,
             padding: '12px 14px',
           }}
         >
           {pakkaAssessment.status === 'verified' ? (
-            <ShieldCheck style={{ flex: 'none', marginTop: 1 }} size={22} strokeWidth={2.3} />
+            <ShieldCheck style={{ flex: 'none', marginTop: 1 }} size={21} strokeWidth={2.3} />
           ) : pakkaAssessment.status === 'kacha_warning' || pakkaAssessment.status === 'exempt' ? (
-            <FileText style={{ flex: 'none', marginTop: 1 }} size={20} strokeWidth={2.1} />
+            <FileText style={{ flex: 'none', marginTop: 1 }} size={19} strokeWidth={2.1} />
           ) : (
-            <Info style={{ flex: 'none', marginTop: 1 }} size={20} strokeWidth={2.1} />
+            <Info style={{ flex: 'none', marginTop: 1 }} size={19} strokeWidth={2.1} />
           )}
-          <div>
-            <div className="h" style={{ fontWeight: 700, fontSize: 16 }}>
+          <div style={{ minWidth: 0 }}>
+            <div className="h" style={{ fontWeight: 700, fontSize: 15.5 }}>
               {pakkaAssessment.guidanceTitle}
             </div>
-            <div style={{ fontSize: 13, lineHeight: 1.4, marginTop: 2 }}>
+            <div style={{ fontSize: 12.5, lineHeight: 1.4, marginTop: 2 }}>
               {pakkaAssessment.guidanceMessage}
             </div>
           </div>
         </div>
 
-        <div style={{ marginTop: 6, minWidth: 0 }}>
-          <div className="glass-row-item">
-            <span className="lab" style={{ flex: 'none' }}>Product</span>
-            <span
-              className="text-truncate"
-              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
-            >
-              {productName || 'Not entered'}
-            </span>
-            <ConfidenceChip level={fieldConfidence.productName} missing={!productName.trim()} />
+        {hasScannedOcr && (
+          <div style={{ minWidth: 0 }}>
+            <div className="glass-row-item">
+              <span className="lab" style={{ flex: 'none' }}>Product</span>
+              <span
+                className="text-truncate"
+                style={{ fontWeight: 600, fontSize: 13.5, flex: 1, textAlign: 'right' }}
+              >
+                {productName || 'Not detected'}
+              </span>
+              <ConfidenceChip level={fieldConfidence.productName} missing={!productName.trim()} />
+            </div>
+            <div className="glass-row-item">
+              <span className="lab" style={{ flex: 'none' }}>Seller</span>
+              <span
+                className="text-truncate"
+                style={{ fontWeight: 600, fontSize: 13.5, flex: 1, textAlign: 'right' }}
+              >
+                {storeName || 'Not detected'}
+              </span>
+              <ConfidenceChip
+                level={fieldConfidence.storeName}
+                missing={!storeName.trim()}
+              />
+            </div>
+            <div className="glass-row-item">
+              <span className="lab" style={{ flex: 'none' }}>Date</span>
+              <span
+                className="text-truncate"
+                style={{ fontWeight: 600, fontSize: 13.5, flex: 1, textAlign: 'right' }}
+              >
+                {purchaseDate || 'Not set'}
+              </span>
+              <ConfidenceChip
+                level={fieldConfidence.purchaseDate}
+                missing={!fieldConfidence.purchaseDate}
+              />
+            </div>
+            <div className="glass-row-item">
+              <span className="lab" style={{ flex: 'none' }}>Amount</span>
+              <span
+                className="text-truncate"
+                style={{ fontWeight: 600, fontSize: 13.5, flex: 1, textAlign: 'right' }}
+              >
+                {amountMinor > 0 ? formatInrFromPaise(amountMinor) : 'Not detected'}
+              </span>
+              <ConfidenceChip
+                level={fieldConfidence.amountRupees}
+                missing={amountMinor <= 0}
+              />
+            </div>
+            <div className="glass-row-item">
+              <span className="lab" style={{ flex: 'none' }}>Invoice no.</span>
+              <span
+                className="text-truncate"
+                style={{ fontWeight: 600, fontSize: 13.5, flex: 1, textAlign: 'right' }}
+              >
+                {invoiceNumber || 'Not found'}
+              </span>
+              <ConfidenceChip
+                level={fieldConfidence.invoiceNumber}
+                missing={!invoiceNumber.trim() && !isExempt}
+              />
+            </div>
+            <div className="glass-row-item">
+              <span className="lab" style={{ flex: 'none' }}>Seller GSTIN</span>
+              <span
+                className="mono text-truncate"
+                style={{ fontWeight: 600, fontSize: 12.5, flex: 1, textAlign: 'right' }}
+              >
+                {sellerGstin || 'Not found'}
+              </span>
+              <ConfidenceChip
+                level={
+                  gstinValidation.status === 'invalid_checksum' || gstinValidation.status === 'invalid_format'
+                    ? 'low'
+                    : fieldConfidence.sellerGstin
+                }
+                missing={!sellerGstin.trim() && !isExempt}
+              />
+            </div>
           </div>
-          <div className="glass-row-item">
-            <span className="lab" style={{ flex: 'none' }}>Seller</span>
-            <span
-              className="text-truncate"
-              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
-            >
-              {storeName || 'Not entered'}
-            </span>
-            <ConfidenceChip
-              level={fieldConfidence.storeName}
-              missing={hasScannedOcr && !storeName.trim()}
-            />
-          </div>
-          <div className="glass-row-item">
-            <span className="lab" style={{ flex: 'none' }}>Date</span>
-            <span
-              className="text-truncate"
-              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
-            >
-              {purchaseDate || 'Not set'}
-            </span>
-            <ConfidenceChip
-              level={fieldConfidence.purchaseDate}
-              missing={hasScannedOcr && !fieldConfidence.purchaseDate}
-            />
-          </div>
-          <div className="glass-row-item">
-            <span className="lab" style={{ flex: 'none' }}>Amount</span>
-            <span
-              className="text-truncate"
-              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
-            >
-              {amountMinor > 0 ? formatInrFromPaise(amountMinor) : 'Not entered'}
-            </span>
-            <ConfidenceChip
-              level={fieldConfidence.amountRupees}
-              missing={hasScannedOcr && amountMinor <= 0}
-            />
-          </div>
-          <div className="glass-row-item">
-            <span className="lab" style={{ flex: 'none' }}>Invoice no.</span>
-            <span
-              className="text-truncate"
-              style={{ fontWeight: 600, fontSize: 14, flex: 1, textAlign: 'right' }}
-            >
-              {invoiceNumber || 'Not found'}
-            </span>
-            <ConfidenceChip
-              level={fieldConfidence.invoiceNumber}
-              missing={!invoiceNumber.trim() && !isExempt}
-            />
-          </div>
-          <div className="glass-row-item">
-            <span className="lab" style={{ flex: 'none' }}>Seller GSTIN</span>
-            <span
-              className="mono text-truncate"
-              style={{ fontWeight: 600, fontSize: 13, flex: 1, textAlign: 'right' }}
-            >
-              {sellerGstin || 'Not found'}
-            </span>
-            <ConfidenceChip
-              level={
-                gstinValidation.status === 'invalid_checksum' || gstinValidation.status === 'invalid_format'
-                  ? 'low'
-                  : fieldConfidence.sellerGstin
-              }
-              missing={!sellerGstin.trim() && !isExempt}
-            />
-          </div>
-        </div>
+        )}
 
         {/* Exempt / Secondhand Switch */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginTop: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 40 }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>Exempt or secondhand purchase</span>
           <button
             type="button"
@@ -1976,9 +2005,9 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
 
       {/* Editable Purchase & Warranty Anchor Form */}
       <div ref={detailsSectionRef}>
-        <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <GlassCard style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="row-between">
-            <div className="h" style={{ fontWeight: 700, fontSize: 15 }}>
+            <div className="h" style={{ fontWeight: 700, fontSize: 15.5 }}>
               Purchase &amp; Warranty Details
             </div>
             {autofillSummary && autofillSummary.count > 0 && (
@@ -1988,7 +2017,8 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
 
           <div className="field">
             <label htmlFor="prod-name">
-              Product Name * <ConfidenceChip level={fieldConfidence.productName} />
+              <span>Product Name *</span>
+              <ConfidenceChip level={fieldConfidence.productName} />
             </label>
             <input
               id="prod-name"
@@ -2003,14 +2033,15 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div className="form-grid-2">
             <div className="field">
               <label htmlFor="brand-name">
-                Brand <ConfidenceChip level={fieldConfidence.brandName} />
+                <span>Brand</span>
+                <ConfidenceChip level={fieldConfidence.brandName} />
               </label>
               <input
                 id="brand-name"
-                placeholder="Optional (e.g. LG, Samsung)"
+                placeholder="e.g. LG, Samsung"
                 value={brandName}
                 onChange={(e) => {
                   markManualEdit('brandName', e.target.value);
@@ -2020,7 +2051,8 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
             <div className="field">
               <label htmlFor="category-select">
-                Category <ConfidenceChip level={fieldConfidence.category} />
+                <span>Category</span>
+                <ConfidenceChip level={fieldConfidence.category} />
               </label>
               <select
                 id="category-select"
@@ -2039,10 +2071,10 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div className="form-grid-2">
             <div className="field">
               <label htmlFor="purchase-date">
-                Invoice Date{' '}
+                <span>Invoice Date</span>
                 <ConfidenceChip
                   level={fieldConfidence.purchaseDate}
                   missing={hasScannedOcr && !fieldConfidence.purchaseDate}
@@ -2065,7 +2097,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
             <div className="field">
               <label htmlFor="amount-inr">
-                Amount Paid (INR ₹) *{' '}
+                <span>Amount Paid (INR ₹) *</span>
                 <ConfidenceChip
                   level={fieldConfidence.amountRupees}
                   missing={hasScannedOcr && amountMinor <= 0}
@@ -2092,10 +2124,10 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 8 }}>
+          <div className="form-grid-2">
             <div className="field">
               <label htmlFor="store-name">
-                Store / Seller Name *{' '}
+                <span>Store / Seller Name *</span>
                 <ConfidenceChip
                   level={fieldConfidence.storeName}
                   missing={hasScannedOcr && !storeName.trim()}
@@ -2104,7 +2136,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               <input
                 id="store-name"
                 required
-                placeholder="Croma / Amazon / Local Dealer"
+                placeholder="Croma / Amazon / Dealer"
                 value={storeName}
                 onChange={(e) => {
                   setValidationError(null);
@@ -2119,7 +2151,9 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
               )}
             </div>
             <div className="field">
-              <label htmlFor="store-type">Channel</label>
+              <label htmlFor="store-type">
+                <span>Channel</span>
+              </label>
               <select
                 id="store-type"
                 value={storeType}
@@ -2134,97 +2168,10 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <div className="field">
-              <label htmlFor="invoice-no">
-                Invoice Number <ConfidenceChip level={fieldConfidence.invoiceNumber} />
-              </label>
-              <input
-                id="invoice-no"
-                placeholder="Optional"
-                value={invoiceNumber}
-                onChange={(e) => {
-                  markManualEdit('invoiceNumber', e.target.value);
-                  setInvoiceNumber(e.target.value);
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="seller-gstin">
-                Seller 15-Char GSTIN{' '}
-                <ConfidenceChip
-                  level={
-                    gstinValidation.status === 'invalid_checksum' || gstinValidation.status === 'invalid_format'
-                      ? 'low'
-                      : fieldConfidence.sellerGstin
-                  }
-                  missing={hasScannedOcr && !sellerGstin.trim() && !isExempt}
-                />
-              </label>
-              <input
-                id="seller-gstin"
-                className="mono"
-                maxLength={15}
-                placeholder="Optional (e.g. 27AAACR5055K1Z5)"
-                value={sellerGstin}
-                onChange={(e) => {
-                  markManualEdit('sellerGstin', e.target.value);
-                  setSellerGstin(e.target.value.toUpperCase());
-                }}
-              />
-              <div
-                data-testid="gstin-validation-status"
-                style={{
-                  fontSize: 11,
-                  marginTop: 3,
-                  fontWeight: gstinValidation.status === 'empty' ? 500 : 700,
-                  color:
-                    gstinValidation.status === 'valid'
-                      ? 'var(--ink-primary)'
-                      : gstinValidation.status === 'empty'
-                        ? 'var(--ink-secondary)'
-                        : '#b42318',
-                }}
-              >
-                {gstinValidation.message}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <div className="field">
-              <label htmlFor="model-no">
-                Model Number <ConfidenceChip level={fieldConfidence.modelNumber} />
-              </label>
-              <input
-                id="model-no"
-                placeholder="Optional"
-                value={modelNumber}
-                onChange={(e) => {
-                  markManualEdit('modelNumber', e.target.value);
-                  setModelNumber(e.target.value);
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="serial-imei">
-                Serial / IMEI <ConfidenceChip level={fieldConfidence.serialOrImei} />
-              </label>
-              <input
-                id="serial-imei"
-                placeholder="Optional"
-                value={serialOrImei}
-                onChange={(e) => {
-                  markManualEdit('serialOrImei', e.target.value);
-                  setSerialOrImei(e.target.value);
-                }}
-              />
-            </div>
-          </div>
-
           <div className="field">
             <label htmlFor="payment-mode">
-              Payment Mode * <ConfidenceChip level={fieldConfidence.paymentMode} />
+              <span>Payment Mode *</span>
+              <ConfidenceChip level={fieldConfidence.paymentMode} />
             </label>
             <select
               id="payment-mode"
@@ -2242,17 +2189,132 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
             </select>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600 }}>
-            <input
-              type="checkbox"
-              checked={hasTaxBreakup}
-              onChange={(e) => {
-                markManualEdit('hasTaxBreakup');
-                setHasTaxBreakup(e.target.checked);
+          <div
+            style={{
+              borderTop: '1px solid var(--border-hairline)',
+              paddingTop: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div className="section-kicker" style={{ padding: 0 }}>
+              Tax &amp; Device IDs (Optional)
+            </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="invoice-no">
+                  <span>Invoice Number</span>
+                  <ConfidenceChip level={fieldConfidence.invoiceNumber} />
+                </label>
+                <input
+                  id="invoice-no"
+                  placeholder="Optional"
+                  value={invoiceNumber}
+                  onChange={(e) => {
+                    markManualEdit('invoiceNumber', e.target.value);
+                    setInvoiceNumber(e.target.value);
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="seller-gstin">
+                  <span>Seller 15-Char GSTIN</span>
+                  <ConfidenceChip
+                    level={
+                      gstinValidation.status === 'invalid_checksum' || gstinValidation.status === 'invalid_format'
+                        ? 'low'
+                        : fieldConfidence.sellerGstin
+                    }
+                    missing={hasScannedOcr && !sellerGstin.trim() && !isExempt}
+                  />
+                </label>
+                <input
+                  id="seller-gstin"
+                  className="mono"
+                  maxLength={15}
+                  placeholder="27AAACR5055K1Z5"
+                  value={sellerGstin}
+                  onChange={(e) => {
+                    markManualEdit('sellerGstin', e.target.value);
+                    setSellerGstin(e.target.value.toUpperCase());
+                  }}
+                />
+                <div
+                  data-testid="gstin-validation-status"
+                  style={{
+                    fontSize: 11,
+                    marginTop: sellerGstin.trim() ? 3 : 0,
+                    fontWeight: gstinValidation.status === 'empty' ? 500 : 700,
+                    color:
+                      gstinValidation.status === 'valid'
+                        ? 'var(--ink-primary)'
+                        : gstinValidation.status === 'empty'
+                          ? 'var(--ink-secondary)'
+                          : '#b42318',
+                  }}
+                >
+                  {sellerGstin.trim() ? gstinValidation.message : null}
+                </div>
+              </div>
+            </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="model-no">
+                  <span>Model Number</span>
+                  <ConfidenceChip level={fieldConfidence.modelNumber} />
+                </label>
+                <input
+                  id="model-no"
+                  placeholder="Optional"
+                  value={modelNumber}
+                  onChange={(e) => {
+                    markManualEdit('modelNumber', e.target.value);
+                    setModelNumber(e.target.value);
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="serial-imei">
+                  <span>Serial / IMEI</span>
+                  <ConfidenceChip level={fieldConfidence.serialOrImei} />
+                </label>
+                <input
+                  id="serial-imei"
+                  placeholder="Optional"
+                  value={serialOrImei}
+                  onChange={(e) => {
+                    markManualEdit('serialOrImei', e.target.value);
+                    setSerialOrImei(e.target.value);
+                  }}
+                />
+              </div>
+            </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                fontWeight: 600,
+                minHeight: 36,
+                cursor: 'pointer',
               }}
-            />
-            Invoice shows CGST / SGST / IGST or &ldquo;Tax Invoice&rdquo; heading
-          </label>
+            >
+              <input
+                type="checkbox"
+                checked={hasTaxBreakup}
+                onChange={(e) => {
+                  markManualEdit('hasTaxBreakup');
+                  setHasTaxBreakup(e.target.checked);
+                }}
+              />
+              Invoice shows CGST / SGST / IGST or &ldquo;Tax Invoice&rdquo; heading
+            </label>
+          </div>
         </GlassCard>
       </div>
 
@@ -2269,7 +2331,7 @@ export const CaptureVerifyScreen: React.FC<CaptureVerifyScreenProps> = ({
 
         <div className={`collapsible ${addProtection ? 'open' : ''}`}>
           <div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, paddingTop: 6 }}>
+            <div className="form-grid-2" style={{ paddingTop: 6 }}>
               <div className="field">
                 <label htmlFor="prot-provider">Provider</label>
                 <input

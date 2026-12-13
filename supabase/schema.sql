@@ -430,7 +430,7 @@ create policy "Users delete own receipt vault objects"
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
--- 7. App Dynamic Configuration (Replaces Remote Config)
+-- 7. App Dynamic Configuration
 create table if not exists public.app_config (
   key text primary key,
   value jsonb not null,

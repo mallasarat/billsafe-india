@@ -113,6 +113,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     });
   };
 
+  const hasActiveDeadlines = deadlines.some((d) => d.status === 'active');
+
   return (
     <div className="stagger-list" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Top Header (Dashboard.dc.html) */}
@@ -154,101 +156,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       </div>
 
       {noticeBannerText && noticeBannerText.trim().length > 0 && (
-        <GlassCard style={{ background: 'rgba(139, 92, 246, 0.12)' }}>
+        <GlassCard style={{ background: 'rgba(139, 92, 246, 0.12)', padding: '12px 14px' }}>
           <div style={{ fontSize: 13.5, fontWeight: 600 }}>{noticeBannerText}</div>
         </GlassCard>
       )}
 
-      {purchases.length > 0 &&
-        remindersEnabled !== false &&
-        (!reminderPermissionStatus ||
-          reminderPermissionStatus === 'unknown' ||
-          reminderPermissionStatus === 'denied') &&
-        onOpenReminderSetup && (
-          <GlassCard
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              padding: '12px 14px',
-              background: 'rgba(212, 242, 90, 0.25)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-              <Bell size={18} color="var(--ink-primary)" style={{ flex: 'none' }} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                  Turn on offline warranty alerts
-                </div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  Get warned 30, 7 &amp; 1 days before claims expire — or use Calendar fallback.
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="pill-btn pill-btn-dark pill-btn-sm"
-              style={{ flex: 'none' }}
-              onClick={onOpenReminderSetup}
-            >
-              Turn On Alerts
-            </button>
-          </GlassCard>
-        )}
-
-      {backupReminder?.shouldRemind && (
-        <GlassCard
-          role="status"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            padding: '12px 14px',
-            background: 'rgba(255, 224, 130, 0.34)',
-            border: '1px solid rgba(180, 120, 0, 0.28)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-            <HardDriveDownload
-              size={18}
-              color="var(--ink-primary)"
-              style={{ flex: 'none', marginTop: 2 }}
-            />
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                {backupReminder.neverBackedUp
-                  ? 'Back up your vault — no ZIP or Drive archive yet'
-                  : `Backup overdue (${backupReminder.daysSinceLastBackup} days since last archive)`}
-              </div>
-              <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                Export a local ZIP or save a manual Google Drive backup every 14 days so you never
-                lose receipts.
-              </div>
-            </div>
-          </div>
-          <div className="row-wrap" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="pill-btn pill-btn-dark pill-btn-sm"
-              onClick={() => (onOpenBackupSettings ?? onOpenSettings)()}
-            >
-              Back Up Now
-            </button>
-            {onDismissBackupReminder && (
-              <button
-                type="button"
-                className="pill-btn pill-btn-sm"
-                onClick={() => onDismissBackupReminder()}
-              >
-                Dismiss
-              </button>
-            )}
-          </div>
-        </GlassCard>
-      )}
-
-      {/* Hero Glass Card */}
+      {/* Hero Glass Card — primary focal point */}
       <GlassCard variant="hero">
         <div
           style={{
@@ -303,19 +216,115 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
         <div className="row-wrap" style={{ marginTop: 14 }}>
-          <button type="button" className="pill-btn pill-btn-dark" style={{ flex: 1 }} onClick={onAddBill}>
-            + {t('dashboard.addScanBill')}
-          </button>
           <button
             type="button"
-            className="pill-btn"
-            onClick={handleScheduleToCalendar}
-            disabled={deadlines.filter((d) => d.status === 'active').length === 0}
+            className="pill-btn pill-btn-dark"
+            style={{ flex: 1 }}
+            onClick={onAddBill}
           >
-            <Calendar size={14} /> Schedule to Calendar
+            + {t('dashboard.addScanBill')}
           </button>
+          {hasActiveDeadlines && (
+            <button
+              type="button"
+              className="pill-btn"
+              onClick={handleScheduleToCalendar}
+            >
+              <Calendar size={14} /> Schedule to Calendar
+            </button>
+          )}
         </div>
       </GlassCard>
+
+      {purchases.length > 0 &&
+        remindersEnabled !== false &&
+        (!reminderPermissionStatus ||
+          reminderPermissionStatus === 'unknown' ||
+          reminderPermissionStatus === 'denied') &&
+        onOpenReminderSetup && (
+          <GlassCard
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '12px 14px',
+              background: 'rgba(212, 242, 90, 0.24)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+              <Bell size={18} color="var(--ink-primary)" style={{ flex: 'none' }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  Turn on offline warranty alerts
+                </div>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  30, 7 &amp; 1 day expiry warnings before claims lapse.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="pill-btn pill-btn-dark pill-btn-sm"
+              style={{ flex: 'none' }}
+              onClick={onOpenReminderSetup}
+            >
+              Turn On Alerts
+            </button>
+          </GlassCard>
+        )}
+
+      {backupReminder?.shouldRemind && (
+        <GlassCard
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '12px 14px',
+            background: 'rgba(255, 224, 130, 0.34)',
+            border: '1px solid rgba(180, 120, 0, 0.28)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 200px' }}>
+            <HardDriveDownload
+              size={18}
+              color="var(--ink-primary)"
+              style={{ flex: 'none' }}
+            />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                {backupReminder.neverBackedUp
+                  ? 'Back up your vault — no ZIP or Drive archive yet'
+                  : `Backup overdue (${backupReminder.daysSinceLastBackup} days since last archive)`}
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Export a ZIP or save a Drive snapshot so receipts stay safe.
+              </div>
+            </div>
+          </div>
+          <div className="row-wrap" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="pill-btn pill-btn-dark pill-btn-sm"
+              onClick={() => (onOpenBackupSettings ?? onOpenSettings)()}
+            >
+              Back Up Now
+            </button>
+            {onDismissBackupReminder && (
+              <button
+                type="button"
+                className="pill-btn pill-btn-sm"
+                onClick={() => onDismissBackupReminder()}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </GlassCard>
+      )}
 
       {/* Needs You Soon */}
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 2 }}>

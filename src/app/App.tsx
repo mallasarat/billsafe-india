@@ -56,7 +56,14 @@ import {
   CrashErrorBoundary,
   syncCrashReportingPreference,
 } from '../features/telemetry/crashReporting';
-import { BottomNav, GlassBackdrop, GlassCard, StatusTag, type NavTabId } from '../components';
+import {
+  BottomNav,
+  CategoryTile,
+  GlassBackdrop,
+  GlassCard,
+  StatusTag,
+  type NavTabId,
+} from '../components';
 
 type ActiveTab = 'shield' | 'vault' | 'capture' | 'claims' | 'settings';
 
@@ -654,14 +661,22 @@ export const App: React.FC<AppProps> = ({ landingDurationMs }) => {
                     type="button"
                     className="glass glass-card glass-interactive"
                     onClick={() => openItem(p.id, 'overview')}
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '12px 14px',
+                    }}
                   >
+                    <CategoryTile category={p.category} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="text-truncate" style={{ fontWeight: 700, fontSize: 15 }}>
                         {p.productName}
                       </div>
                       <div className="muted text-truncate">
-                        {p.brandName} · {p.storeName}
+                        {p.brandName ? `${p.brandName} · ` : ''}
+                        {p.storeName}
                       </div>
                     </div>
                     <StatusTag tone="lime" style={{ flex: 'none' }}>

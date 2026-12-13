@@ -216,7 +216,8 @@ export const ResalePassportModal: React.FC<ResalePassportModalProps> = ({
         variant="hero"
         style={{
           padding: 18,
-          transform: 'rotate(-1deg)',
+          margin: '2px 4px',
+          transform: 'rotate(-0.6deg)',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
